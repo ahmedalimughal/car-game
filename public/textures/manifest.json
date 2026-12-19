@@ -1,0 +1,121 @@
+[
+  {
+    "asset": "Asphalt 02",
+    "id": "asphalt_02",
+    "use": "road surface (base)",
+    "source": "https://polyhaven.com/a/asphalt_02",
+    "license": "CC0 1.0 Universal (public domain)",
+    "authors": [
+      "Rob Tuytel"
+    ],
+    "resolution": "1k",
+    "files": {
+      "diff": "textures/asphalt_02_diff.jpg",
+      "nor": "textures/asphalt_02_nor.jpg",
+      "rough": "textures/asphalt_02_rough.jpg"
+    },
+    "modifications": "none (tiling, tinting and blending are done in shaders at runtime)"
+  },
+  {
+    "asset": "Road Damaged Clean",
+    "id": "road_damaged_clean",
+    "use": "road surface (worn variant, blended by world-space noise)",
+    "source": "https://polyhaven.com/a/road_damaged_clean",
+    "license": "CC0 1.0 Universal (public domain)",
+    "authors": [
+      "Dimitrios Savva"
+    ],
+    "resolution": "1k",
+    "files": {
+      "diff": "textures/road_damaged_clean_diff.jpg",
+      "nor": "textures/road_damaged_clean_nor.jpg",
+      "rough": "textures/road_damaged_clean_rough.jpg"
+    },
+    "modifications": "none (tiling, tinting and blending are done in shaders at runtime)"
+  },
+  {
+    "asset": "Concrete Pavers 02",
+    "id": "concrete_pavers_02",
+    "use": "footpath paving",
+    "source": "https://polyhaven.com/a/concrete_pavers_02",
+    "license": "CC0 1.0 Universal (public domain)",
+    "authors": [
+      "Amal Kumar"
+    ],
+    "resolution": "1k",
+    "files": {
+      "diff": "textures/concrete_pavers_02_diff.jpg",
+      "nor": "textures/concrete_pavers_02_nor.jpg",
+      "rough": "textures/concrete_pavers_02_rough.jpg"
+    },
+    "modifications": "none (tiling, tinting and blending are done in shaders at runtime)"
+  },
+  {
+    "asset": "Rough Concrete",
+    "id": "rough_concrete",
+    "use": "kerbs, medians, concrete barriers",
+    "source": "https://polyhaven.com/a/rough_concrete",
+    "license": "CC0 1.0 Universal (public domain)",
+    "authors": [
+      "Dimitrios Savva"
+    ],
+    "resolution": "1k",
+    "files": {
+      "diff": "textures/rough_concrete_diff.jpg",
+      "nor": "textures/rough_concrete_nor.jpg",
+      "rough": "textures/rough_concrete_rough.jpg"
+    },
+    "modifications": "none (tiling, tinting and blending are done in shaders at runtime)"
+  },
+  {
+    "asset": "Sandy Gravel 02",
+    "id": "sandy_gravel_02",
+    "use": "open ground / empty plots",
+    "source": "https://polyhaven.com/a/sandy_gravel_02",
+    "license": "CC0 1.0 Universal (public domain)",
+    "authors": [
+      "Dario Barresi"
+    ],
+    "resolution": "1k",
+    "files": {
+      "diff": "textures/sandy_gravel_02_diff.jpg",
+      "nor": "textures/sandy_gravel_02_nor.jpg",
+      "rough": "textures/sandy_gravel_02_rough.jpg"
+    },
+    "modifications": "none (tiling, tinting and blending are done in shaders at runtime)"
+  },
+  {
+    "asset": "Sparse Grass",
+    "id": "sparse_grass",
+    "use": "parks and verges",
+    "source": "https://polyhaven.com/a/sparse_grass",
+    "license": "CC0 1.0 Universal (public domain)",
+    "authors": [
+      "Amal Kumar"
+    ],
+    "resolution": "1k",
+    "files": {
+      "diff": "textures/sparse_grass_diff.jpg",
+      "nor": "textures/sparse_grass_nor.jpg",
+      "rough": "textures/sparse_grass_rough.jpg"
+    },
+    "modifications": "none (tiling, tinting and blending are done in shaders at runtime)"
+  },
+  {
+    "asset": "White Plaster Rough 01",
+    "id": "white_plaster_rough_01",
+    "use": "building plaster detail (normal/roughness)",
+    "source": "https://polyhaven.com/a/white_plaster_rough_01",
+    "license": "CC0 1.0 Universal (public domain)",
+    "authors": [
+      "Rob Tuytel"
+    ],
+    "resolution": "1k",
+    "files": {
+      "diff": "textures/white_plaster_rough_01_diff.jpg",
+      "nor": "textures/white_plaster_rough_01_nor.jpg",
+      "rough": "textures/white_plaster_rough_01_rough.jpg"
+    },
+    "modifications": "none (tiling, tinting and blending are done in shaders at runtime)"
+  }
+]

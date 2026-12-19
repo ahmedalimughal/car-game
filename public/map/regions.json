@@ -1,0 +1,12 @@
+{
+  "dha-clifton": {
+    "name": "DHA · Clifton · Sea View",
+    "bbox": {
+      "south": 24.772,
+      "west": 67.015,
+      "north": 24.845,
+      "east": 67.1
+    },
+    "path": "map/dha-clifton/index.json"
+  }
+}
