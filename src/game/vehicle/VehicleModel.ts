@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { BodyType, Customization, VehicleSpec } from './catalog';
 import { plateTexture, truckArtTexture } from './textures';
 import { buildCarBody } from './carBody';
+import { getCarModel, type Piece, type PreparedModel } from './carModels';
 
 /**
  * Procedural vehicle geometry. Cars are built from an extruded side profile (with real wheel-arch
@@ -364,8 +365,15 @@ export interface VehicleMesh {
   dispose(): void;
 }
 
-/** Build a renderable vehicle: parts merged per material (few draw calls), wheels separate. */
+/**
+ * Build a renderable vehicle: parts merged per material (few draw calls), wheels separate.
+ * A catalogue car whose 3D model has been loaded (see carModels.ts) is built from that model.
+ */
 export function buildVehicleMesh(kind: ModelKind, spec: VehicleSpec | undefined, mats: VehicleMaterials, seed = 0, wheelStyle = 0, castShadow = true, opts: { lod: number; player: boolean } = { lod: 1, player: false }): VehicleMesh {
+  if (spec) {
+    const model = getCarModel(spec.id, opts.lod === 0 ? 'full' : 'traffic');
+    if (model) return buildModelMesh(model, mats, castShadow, opts.player);
+  }
   const parts = buildVehicleParts(kind, spec, seed, opts);
   const root = new THREE.Group();
   const body = new THREE.Group();
@@ -386,17 +394,7 @@ export function buildVehicleMesh(kind: ModelKind, spec: VehicleSpec | undefined,
     mesh.name = cat;
     body.add(mesh);
   }
-  // soft contact shadow — grounds the car even where the shadow map is coarse
-  {
-    const xs = parts.wheels.map((w) => Math.abs(w.x)), zs = parts.wheels.map((w) => w.z);
-    const sw = Math.max(...xs) * 2 + 0.9, sl = Math.max(...zs) - Math.min(...zs) + parts.wheels[0].radius * 2 + 1.0;
-    const sh = new THREE.Mesh(contactShadowGeom, contactShadowMaterial());
-    sh.scale.set(sw, 1, sl);
-    sh.position.set(0, 0.035, (Math.max(...zs) + Math.min(...zs)) / 2);
-    sh.renderOrder = 1;
-    sh.name = 'contactShadow';
-    root.add(sh);
-  }
+  addContactShadow(root, parts.wheels);
   const wg = buildWheelGeoms(parts.wheels[0].radius, parts.wheels[0].width, wheelStyle, opts.lod);
   geoms.push(wg.tire, wg.rim);
   const wheelPivots: THREE.Group[] = [];
@@ -423,6 +421,126 @@ export function buildVehicleMesh(kind: ModelKind, spec: VehicleSpec | undefined,
     materials: mats,
     dispose() {
       geoms.forEach((g) => g.dispose());
+    },
+  };
+}
+
+/** Soft contact shadow: grounds the car even where the shadow map is coarse. */
+function addContactShadow(root: THREE.Group, wheels: VehicleParts['wheels']) {
+  const xs = wheels.map((w) => Math.abs(w.x)), zs = wheels.map((w) => w.z);
+  const sw = Math.max(...xs) * 2 + 0.9, sl = Math.max(...zs) - Math.min(...zs) + wheels[0].radius * 2 + 1.0;
+  const sh = new THREE.Mesh(contactShadowGeom, contactShadowMaterial());
+  sh.scale.set(sw, 1, sl);
+  sh.position.set(0, 0.035, (Math.max(...zs) + Math.min(...zs)) / 2);
+  sh.renderOrder = 1;
+  sh.name = 'contactShadow';
+  root.add(sh);
+}
+
+/**
+ * A car from a loaded 3D model. It keeps the same contract as the procedural car: a mesh named "paint"
+ * (repainted with mats.paint, dented on impact), "amberL"/"amberR" (indicator glow, toggled by visibility),
+ * head and tail lamps that follow mats.head / mats.tail, and wheel pivots that steer and spin.
+ */
+function buildModelMesh(model: PreparedModel, mats: VehicleMaterials, castShadow: boolean, player: boolean): VehicleMesh {
+  const root = new THREE.Group();
+  const body = new THREE.Group();
+  root.add(body);
+  const owned: THREE.BufferGeometry[] = [];
+  const ownedMats: THREE.Material[] = [];
+  // the indicator glow sits on the model's own lens
+  mats.amber.polygonOffset = true;
+  mats.amber.polygonOffsetFactor = -2;
+  mats.amber.polygonOffsetUnits = -2;
+  const amberGroups: Partial<Record<'amberL' | 'amberR', THREE.Group>> = {};
+
+  const lamp = (mesh: THREE.Mesh, src: THREE.Material, ctrl: THREE.MeshStandardMaterial) => {
+    if (!(src as THREE.MeshStandardMaterial).isMeshStandardMaterial) return src;
+    const m = (src as THREE.MeshStandardMaterial).clone();
+    m.emissiveMap = null;
+    m.emissive.copy(ctrl.emissive);
+    m.emissiveIntensity = 0;
+    if (m.transparent) m.opacity = Math.max(m.opacity, 0.55);
+    ownedMats.push(m);
+    // the game drives mats.head / mats.tail (lights on, braking, reversing); copy that onto the model's lens
+    mesh.onBeforeRender = () => {
+      m.emissive.copy(ctrl.emissive);
+      m.emissiveIntensity = ctrl.emissiveIntensity * 0.8;
+    };
+    return m;
+  };
+
+  const add = (parent: THREE.Object3D, p: Piece) => {
+    let geom = p.geom;
+    const mesh = new THREE.Mesh();
+    let material: THREE.Material;
+    if (p.role === 'paint') {
+      material = mats.paint;
+      if (player) owned.push((geom = geom.clone())); // dents edit the player's own copy
+      mesh.name = 'paint';
+    } else if (p.role === 'plate') material = mats.plate;
+    else if (p.role === 'head' || p.role === 'tail') material = lamp(mesh, p.material!, p.role === 'head' ? mats.head : mats.tail);
+    else material = p.material!;
+    mesh.geometry = geom;
+    mesh.material = material;
+    mesh.castShadow = castShadow && p.role !== 'glass';
+    mesh.receiveShadow = p.role === 'paint' || p.role === 'body';
+    if (p.role === 'glass') mesh.renderOrder = 2;
+    parent.add(mesh);
+    if (p.role === 'amberL' || p.role === 'amberR') {
+      let g = amberGroups[p.role];
+      if (!g) {
+        g = amberGroups[p.role] = new THREE.Group();
+        g.name = p.role;
+        g.visible = false;
+        body.add(g);
+      }
+      const glow = new THREE.Mesh(p.geom, mats.amber);
+      glow.renderOrder = 3;
+      g.add(glow);
+    }
+  };
+  for (const p of model.pieces) add(body, p);
+  if (!player) for (const p of model.steering) add(body, p); // the player's cockpit has its own animated wheel
+
+  const wheels: VehicleParts['wheels'] = model.wheels.map(({ x, y, z, radius, width, front }) => ({ x, y, z, radius, width, front }));
+  addContactShadow(root, wheels);
+  const wheelPivots: THREE.Group[] = [];
+  const wheelSpinners: THREE.Group[] = [];
+  for (const w of model.wheels) {
+    const pivot = new THREE.Group();
+    pivot.position.set(w.x, w.y, w.z);
+    const spin = new THREE.Group();
+    for (const p of w.spin) add(spin, p);
+    pivot.add(spin);
+    for (const p of w.fixed) add(pivot, p);
+    root.add(pivot);
+    wheelPivots.push(pivot);
+    wheelSpinners.push(spin);
+  }
+  const parts: VehicleParts = {
+    parts: new Map(),
+    wheels,
+    length: model.length,
+    width: model.width,
+    height: model.height,
+    wheelbase: model.wheelbase,
+    driverSeat: model.driverSeat.clone(),
+    headlightX: model.head.x,
+    headlightY: model.head.y,
+    headlightZ: model.head.z,
+  };
+  return {
+    root,
+    body,
+    wheelPivots,
+    wheelSpinners,
+    parts,
+    materials: mats,
+    dispose() {
+      // the model's geometry and materials are shared by every car of this type; only free this car's copies
+      owned.forEach((g) => g.dispose());
+      ownedMats.forEach((m) => m.dispose());
     },
   };
 }

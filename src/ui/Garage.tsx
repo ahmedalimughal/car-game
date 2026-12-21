@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { VEHICLES, UPGRADE_COST, defaultCustomization, vehicleById, type Customization, type VehicleSpec } from '../game/vehicle/catalog';
 import { buildVehicleMesh, createVehicleMaterials, type VehicleMesh } from '../game/vehicle/VehicleModel';
+import { getCarModel, loadCarModel } from '../game/vehicle/carModels';
 import { formatPKR, type SaveData } from '../game/state/save';
 import { FUEL_PRICE, REPAIR_PRICE_PER_HP } from '../game/Game';
 import { Page } from './Screens';
@@ -77,7 +78,7 @@ export function Garage({ save, onChange, onBack, onDrive }: Props) {
               <button key={v.id} className={`car-item ${v.id === selId ? 'sel' : ''}`} onMouseEnter={() => uiSound.hover()} onClick={() => { uiSound.tab(); setSelId(v.id); }}>
                 <div>
                   <div className="nm">{v.name}</div>
-                  <div className="in">inspired by {v.inspired}</div>
+                  <div className="in">{v.blurb}</div>
                 </div>
                 {save.owned[v.id] ? <div className="own">{save.selectedCar === v.id ? 'DRIVING' : 'OWNED'}</div> : <div className="pr num">{formatPKR(v.price)}</div>}
               </button>
@@ -88,7 +89,7 @@ export function Garage({ save, onChange, onBack, onDrive }: Props) {
             <div className="overlay">
               <div>
                 <h3>{spec.name}</h3>
-                <div className="insp">Inspired by the {spec.inspired} · {spec.drive} · {spec.gears.length}-speed{spec.diesel ? ' · diesel' : ''}</div>
+                <div className="insp">{spec.blurb} · {spec.drive} · {spec.gears.length}-speed{spec.diesel ? ' · diesel' : ''}</div>
               </div>
             </div>
             <div className="specs">
@@ -278,17 +279,26 @@ function Preview({ spec, custom }: { spec: VehicleSpec; custom: Customization })
   useEffect(() => {
     const c = ctx.current;
     if (!c) return;
-    if (c.car) {
-      c.scene.remove(c.car.root);
-      c.car.dispose();
-    }
-    const mats = createVehicleMaterials(custom);
-    const car = buildVehicleMesh(spec.body, spec, mats, 1, custom.wheelStyle, true, { lod: 0, player: false });
-    car.body.position.y = custom.suspension * 0.05;
-    mats.head.emissiveIntensity = 1.5;
-    mats.tail.emissiveIntensity = 0.8;
-    c.scene.add(car.root);
-    c.car = car;
+    let live = true;
+    const show = () => {
+      if (c.car) {
+        c.scene.remove(c.car.root);
+        c.car.dispose();
+      }
+      const mats = createVehicleMaterials(custom);
+      const car = buildVehicleMesh(spec.body, spec, mats, 1, custom.wheelStyle, true, { lod: 0, player: false });
+      car.body.position.y = custom.suspension * 0.05;
+      mats.head.emissiveIntensity = 1.5;
+      mats.tail.emissiveIntensity = 0.8;
+      c.scene.add(car.root);
+      c.car = car;
+    };
+    show();
+    // swap in the real 3D model once it has loaded (the built-in car shows meanwhile)
+    if (!getCarModel(spec.id, 'full')) loadCarModel(spec.id, 'full').then((m) => m && live && show());
+    return () => {
+      live = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 

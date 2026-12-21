@@ -194,7 +194,7 @@ function GameTab({ game, s, setPending, onExit, resume, active, refresh }: { gam
         </div>
         <div className="section-title">Vehicle</div>
         <div className="kv">
-          <div><span>{game.player.spec.name}</span><span>{game.player.spec.inspired} class</span></div>
+          <div><span>{game.player.spec.name}</span><span>{game.player.spec.blurb}</span></div>
           <div><span>Condition</span><span>{Math.round(p.health)}%</span></div>
           <div><span>Fuel</span><span>{p.fuel.toFixed(1)} / {game.player.spec.tank} L</span></div>
           <div><span>Gearbox</span><span>{p.automatic ? 'Automatic' : 'Manual'}</span></div>

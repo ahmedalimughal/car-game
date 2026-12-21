@@ -60,7 +60,7 @@ npm run build        # production build (tsc + vite)
 
 ## Baqi kaam (TODO), isi tarteeb se
 
-1. **Gaari ka final check**: headlamp/glass/seal fixes ke baad screenshots dobara dekhna; bus, truck, rickshaw, qingqi, bike ko bhi naye style mein banana (abhi purane box models hain).
+1. **Gaariyon ke 3D models (abhi chal raha hai)**: har car ke liye asli model download karke `npm run car:add -- <id> <file>` chalana (README → "Real 3D car models"). Model loader, optimiser script aur asli naam ho chuke hain. **12 cars ke models shamil hain** (Cheetah GT aur Indus Hyper ab bhi procedural). Baqi masle: Yaris ka model hatchback hai aur uske pahiye adhoore hain (behtar Yaris ATIV/Vios sedan model chahiye); Cultus aur Alto ka paint texture mein hai is liye garage colour nahi lagta (Cultus ki lights bhi control nahi hoti); Civic left-hand-drive model hai; Corolla aur Tucson ke licence non-commercial hain; Mehran, Sportage, Hilux, Fortuner ki traffic copies ~100–130k triangles hain (asli GPU par FPS check karna hai). Phir bus, truck, rickshaw, qingqi, bike ko bhi naye style mein banana (abhi purane box models hain).
 2. **Footpath + curb + junctions** (`ChunkBuilder.ts`):
    - Road edge par 15 cm uncha curb, phir paver footpath strip (poori slab nahi).
    - Junction corners par curved curb, junction ka asphalt polygon (discs ki jagah).

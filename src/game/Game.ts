@@ -4,7 +4,8 @@ import { World } from './world/World';
 import { Environment, WEATHER_LABEL, type Weather } from './world/Environment';
 import { TrafficSystem } from './traffic/TrafficSystem';
 import { PlayerVehicle } from './vehicle/PlayerVehicle';
-import { vehicleById, type BodyType } from './vehicle/catalog';
+import { vehicleById, VEHICLES, type BodyType } from './vehicle/catalog';
+import { preloadCarModels } from './vehicle/carModels';
 import { CameraRig, CAMERA_LABEL, type CameraMode } from './camera/CameraRig';
 import { Input } from './input/Input';
 import { AudioEngine } from './audio/AudioEngine';
@@ -239,6 +240,13 @@ export class Game {
     this.store.set({ loadingText: 'Building city blocks', loadProgress: 0.16 });
     await this.world.preload(spawn.x, spawn.z, 520, (done, total) => {
       if (total > 0) this.store.set({ loadingText: `Building city blocks  ${done}/${total}`, loadProgress: 0.16 + 0.7 * (done / total) });
+    });
+    if (this.disposed) return;
+    // real 3D car models (where the car has one): the player's at full detail, traffic at its lighter detail
+    this.store.set({ loadingText: 'Loading car models', loadProgress: 0.86 });
+    await preloadCarModels([this.save.selectedCar], 'full');
+    await preloadCarModels(VEHICLES.filter((v) => v.body !== 'sports').map((v) => v.id), 'traffic', (done, total) => {
+      if (total > 0) this.store.set({ loadingText: `Loading car models  ${done}/${total}` });
     });
     if (this.disposed) return;
     this.store.set({ loadingText: 'Starting engines', loadProgress: 0.88 });

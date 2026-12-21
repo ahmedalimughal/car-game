@@ -33,6 +33,51 @@ npm run map:build -- dha-clifton     # compile into streamed chunks → public/m
 - **Partial data:** you can run `map:build` with a partial download. Areas whose building tiles are missing just show no buildings until you re-fetch them.
 - **Regions:** they are defined in `scripts/regions.mjs`. They all share one projection origin (24.81 N, 67.05 E), so new districts line up with the existing ones.
 
+### Real 3D car models
+
+Any catalogue car can be drawn from a real 3D model (glTF / GLB) instead of its procedural body. Cars without a model keep the procedural one, so models can be added one at a time.
+
+1. **Get a model.** For example, use [Sketchfab](https://sketchfab.com) (free account): search the car, tick *Downloadable*, and download it in **glTF** or **GLB** format.
+   - Prefer "game ready" / "low poly" models of about 50k–300k triangles. Million-triangle showroom models work but are slow to load.
+   - Prefer right-hand-drive (UK, Japan or Pakistan spec) models, so the cockpit camera sits on the correct side.
+   - Check the licence. CC-BY models need the author credited (use `--credit` below; it shows in Credits).
+2. **Add it:**
+   ```bash
+   npm run car:add -- civique "C:/Downloads/honda_civic.glb" --credit="Author name" --licence=CC-BY-4.0 --source=https://sketchfab.com/...
+   ```
+   The car ids are `pak800` (Mehran), `zippy` (Alto), `kultus` (Cultus), `swyft` (Swift), `yarra` (Yaris), `metro` (City), `altis` (Corolla), `civique` (Civic), `sportsman` (Sportage), `tuscan` (Tucson), `revo` (Hilux Revo), `fortress` (Fortuner), `cheetah`, `indus`.
+   The script writes `public/models/cars/<id>.glb` (player and garage copy: at most 300k triangles, textures ≤ 2048 px, meshopt-compressed) and `<id>.lod.glb` (traffic copy: interior removed, tinted glass, about 40k triangles, textures ≤ 512 px), and records both in `public/models/cars/models.json`. Credit, licence and source are read from the file when Sketchfab put them there.
+
+   Optional flags:
+
+   | Flag | Use |
+   |---|---|
+   | `--hide=a,b` | remove parts by node or material name (display floor, walls, a driver figure) |
+   | `--max-tris=300000` | triangle limit for the player copy |
+   | `--lod-tris=40000` | triangle target for the traffic copy |
+   | `--lod-error=0.015` | how far the traffic copy may drift from the shape; raise it (e.g. 0.05) when a model made of many small parts stays heavy |
+   | `--forward`, `--mirror`, `--credit`, `--licence`, `--source` | same as the `models.json` fields below |
+3. **Reload the game.**
+
+The script prints what it recognised (wheels, paint, glass, headlights, tail lights). The game uses part and material names to:
+- turn the car to face forward and scale it to the catalogue length,
+- make the four wheels steer and spin,
+- repaint the body with the garage paint colour and dent it on impact,
+- light the headlights, brake/reverse lights and indicators.
+
+If something is missed, edit the car's entry in `models.json`:
+
+| Field | Use |
+|---|---|
+| `forward` | `"+z"`, `"-z"`, `"+x"` or `"-x"` if the car loads facing the wrong way |
+| `mirror` | `true` to turn a left-hand-drive model into right-hand drive (mirrors badges and text too) |
+| `paint`, `glass`, `head`, `tail`, `indicator`, `wheel` | extra material or node names for that role, e.g. `"paint": ["Material.004"]` |
+| `hide` | node or material names to remove when the car loads, e.g. a display stand or a driver figure |
+
+**Limits:** a body whose paint is a texture (one atlas for the whole car) keeps its own colour, so garage paint doesn't apply to it. Rim style and rim colour from the garage don't apply to model wheels. If the four wheels can't be told apart from the body (the browser console says so), the car still drives but its wheels don't turn.
+
+**Licences:** most bundled models are CC-BY-4.0. The Toyota Corolla (CC-BY-NC-4.0) and Hyundai Tucson (CC-BY-NC-SA-4.0) are non-commercial only: replace them before any commercial release. Car names and badges belong to their manufacturers; this is an unofficial fan project.
+
 ## Playable region (vertical slice)
 
 **DHA Phases 1–8, Clifton, Sea View and Do Darya.** This is real OSM geometry for about 9 × 8 km of the city:
@@ -108,7 +153,7 @@ Every driving key in the table can be **remapped** in Settings → Controls. The
 - Water: an animated sea plane with shallows.
 
 ### Phase 2 – Vehicles and physics
-- **14 original cars inspired by Pakistani favourites**, from a Mehran-like 800 cc hatch to Corolla/Civic-like sedans, Hilux/Fortuner-like 4×4s and two exotics. Every car is modelled from extruded profiles with wheel arches, a glass greenhouse, lamps, mirrors, an interior and wheels. No cars are boxes.
+- **14 cars from Pakistani roads under their real names**, from the Suzuki Mehran to the Corolla and Civic, the Hilux Revo and Fortuner, plus two fictional exotics. Each car is drawn from a real 3D model when one has been added (see *Real 3D car models*), otherwise from a procedural body with wheel arches, a glass greenhouse, lamps, mirrors, an interior and wheels.
 - **Pakistani touches:** Sindh-style number plates with an ajrak band.
 - **AI vehicle types:** auto-rickshaws, Qingqi loaders, art-decorated buses and trucks (procedural truck art), motorbikes with riders, and Suzuki-style vans.
 - **Physics (custom, see note below):**

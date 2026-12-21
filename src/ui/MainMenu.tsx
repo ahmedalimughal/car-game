@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { SaveData } from '../game/state/save';
 import { formatPKR } from '../game/state/save';
 import { vehicleById } from '../game/vehicle/catalog';
+import { loadCarManifest, type CarModelEntry } from '../game/vehicle/carModels';
 import type { MapIndex } from '../game/world/MapData';
 import type { Screen } from '../App';
 import { Btn, Confirm, Legend, MenuList, useLayer } from './kit';
@@ -100,6 +101,11 @@ export function MainMenu({ save, canContinue, hasProgress, mapError, index, onCo
 
 function Credits({ onClose }: { onClose(): void }) {
   useLayer({ modal: true, capture: true, onEsc: onClose, onKey: (e) => (e.key === 'Enter' ? (onClose(), true) : undefined) });
+  // 3D car models and their authors (CC-BY and similar licences require this attribution)
+  const [models, setModels] = useState<[string, CarModelEntry][]>([]);
+  useEffect(() => {
+    loadCarManifest().then((m) => setModels(Object.entries(m).filter(([, e]) => e.file)));
+  }, []);
   return (
     <div className="modal-wrap" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()} style={{ width: 'min(620px, 92vw)' }}>
@@ -107,11 +113,18 @@ function Credits({ onClose }: { onClose(): void }) {
         <div className="kv">
           <div><span>Map data</span><span>© OpenStreetMap contributors (ODbL)</span></div>
           <div><span>Engine</span><span>three.js, React, Vite</span></div>
-          <div><span>Vehicles & buildings</span><span>Procedural, original designs</span></div>
+          <div><span>Buildings</span><span>Procedural</span></div>
+          <div><span>Vehicles</span><span>{models.length ? '3D models listed below; the rest are procedural' : 'Procedural'}</span></div>
+          {models.map(([id, e]) => (
+            <div key={id}>
+              <span>{vehicleById(id).name}</span>
+              <span>{[e.credit ?? 'Author not recorded', e.licence].filter(Boolean).join(' · ')}</span>
+            </div>
+          ))}
           <div><span>Audio</span><span>Synthesised in real time (Web Audio)</span></div>
           <div><span>Fonts</span><span>System fonts (Bahnschrift / Segoe UI)</span></div>
         </div>
-        <p>Vehicle names are original; the "inspired by" notes only describe the class of car commonly seen on Pakistani roads.</p>
+        <p>Car names, badges and designs belong to their manufacturers. This is an unofficial fan project, not endorsed by any of them.</p>
         <div className="actions">
           <Btn kind="primary" onClick={onClose} autoFocus>
             Close

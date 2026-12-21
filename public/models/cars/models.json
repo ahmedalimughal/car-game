@@ -1,0 +1,121 @@
+{
+  "metro": {
+    "file": "metro.glb",
+    "lod": "metro.lod.glb",
+    "tris": 27314,
+    "lodTris": 27314,
+    "credit": "dewa",
+    "licence": "CC-BY-4.0",
+    "source": "https://sketchfab.com/3d-models/honda-city-2017-75671276d4da476294202a5dc050a99e"
+  },
+  "civique": {
+    "file": "civique.glb",
+    "lod": "civique.lod.glb",
+    "tris": 300830,
+    "lodTris": 52856,
+    "hide": [
+      "Scenc_floor",
+      "Scene_wall"
+    ],
+    "credit": "ItsDiyor",
+    "licence": "CC-BY-4.0",
+    "source": "https://sketchfab.com/3d-models/honda-civic-81317a396a1947d48fa17d1c1cb20108",
+    "tail": [
+      "car_trunk_red"
+    ]
+  },
+  "tuscan": {
+    "file": "tuscan.glb",
+    "lod": "tuscan.lod.glb",
+    "tris": 304914,
+    "lodTris": 51515,
+    "credit": "Ddiaz Design",
+    "licence": "CC-BY-NC-SA-4.0",
+    "source": "https://sketchfab.com/3d-models/2025-hyundai-tucson-plug-in-hybrid-48b4df148c3a4ec2875ab082c197b42f"
+  },
+  "sportsman": {
+    "file": "sportsman.glb",
+    "lod": "sportsman.lod.glb",
+    "tris": 303023,
+    "lodTris": 97686,
+    "credit": "karaman.arman",
+    "licence": "CC-BY-4.0",
+    "source": "https://sketchfab.com/3d-models/kia-sportage-98a84407998a4bc6b4dee912b289f15b"
+  },
+  "zippy": {
+    "file": "zippy.glb",
+    "lod": "zippy.lod.glb",
+    "tris": 20629,
+    "lodTris": 19359,
+    "credit": "Mona x Supercars",
+    "licence": "CC-BY-4.0",
+    "source": "https://sketchfab.com/3d-models/suzuki-alto-works-ha36s-00edb1d4d89c428d9e0cf6be818a29ca"
+  },
+  "kultus": {
+    "file": "kultus.glb",
+    "lod": "kultus.lod.glb",
+    "tris": 92970,
+    "lodTris": 39998,
+    "credit": "xaadxhaudhary",
+    "licence": "CC-BY-4.0",
+    "source": "https://sketchfab.com/3d-models/suzuki-cultus-3d-car-model-game-ready-54c710029ecb47e19615d0bab019c9e2",
+    "hide": [
+      "pPlane1",
+      "pPlane2"
+    ]
+  },
+  "pak800": {
+    "file": "pak800.glb",
+    "lod": "pak800.lod.glb",
+    "tris": 360204,
+    "lodTris": 129394,
+    "credit": "BHP3D",
+    "licence": "CC-BY-4.0",
+    "source": "https://sketchfab.com/3d-models/maruti-800-ac-adcc7ff83891422d9f3dcaf55debc073"
+  },
+  "swyft": {
+    "file": "swyft.glb",
+    "lod": "swyft.lod.glb",
+    "tris": 305070,
+    "lodTris": 56864,
+    "credit": "Casacade Models",
+    "licence": "CC-BY-4.0",
+    "source": "https://sketchfab.com/3d-models/suzuki-swift-218c3c0c6afd4d0eb343bd50d8868fd0"
+  },
+  "altis": {
+    "file": "altis.glb",
+    "lod": "altis.lod.glb",
+    "tris": 300032,
+    "lodTris": 43671,
+    "credit": "shaderbytes",
+    "licence": "CC-BY-NC-4.0",
+    "source": "https://sketchfab.com/3d-models/toyota-corolla-altis-2018-11fa3ac64ef64cc0a6208e54d792f2d3"
+  },
+  "yarra": {
+    "file": "yarra.glb",
+    "lod": "yarra.lod.glb",
+    "tris": 139121,
+    "lodTris": 47781,
+    "credit": "Nieve5677",
+    "licence": "CC-BY-4.0",
+    "source": "https://sketchfab.com/3d-models/toyota-yaris-hatchback-c9a88970eb3e40ab9756a6d9c95c2792"
+  },
+  "revo": {
+    "file": "revo.glb",
+    "lod": "revo.lod.glb",
+    "tris": 342299,
+    "lodTris": 104364,
+    "credit": "Asadawut.Kaewma",
+    "licence": "CC-BY-4.0",
+    "source": "https://sketchfab.com/3d-models/toyota-hilux-revo-prerunner-2021-04ae6d8e07e84f55a9e1d7e3261be171"
+  },
+  "fortress": {
+    "file": "fortress.glb",
+    "lod": "fortress.lod.glb",
+    "tris": 327123,
+    "lodTris": 111738,
+    "credit": "Asadawut.Kaewma",
+    "licence": "CC-BY-4.0",
+    "source": "https://sketchfab.com/3d-models/toyota-fortuner-2021-a70b997f11b7482e9affbf318a508f85"
+  }
+}
