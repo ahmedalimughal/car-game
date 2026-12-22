@@ -115,11 +115,19 @@ float pLeg = _limb.y * smoothstep(0.0, 0.06, abs(position.x));
 float wA = pSide * pSw * (pLeg * 0.42 - _limb.x * 0.32);
 float wC = cos(wA), wS = sin(wA);
 float wPivot = _limb.x > 0.0 ? _limb.z : _limb.w;
+// knee: while a leg swings forward the shin folds back so the foot clears the ground
+float kY = _limb.w * 0.52;
+float kA = 0.85 * max(0.0, -pSide * cos(pWalk.x)) * pWalk.y * pLeg * smoothstep(kY + 0.06, kY - 0.06, position.y);
+float kC = cos(kA), kS = sin(kA);
 `;
   const move = `vec3 transformed = position;
-float wY = position.y - wPivot;
-transformed.y = wPivot + wY * wC - position.z * wS;
-transformed.z = wY * wS + position.z * wC;
+float kRel = position.y - kY;
+transformed.y = kY + kRel * kC - position.z * kS;
+transformed.z = kRel * kS + position.z * kC;
+float wY = transformed.y - wPivot;
+float wZ = transformed.z;
+transformed.y = wPivot + wY * wC - wZ * wS;
+transformed.z = wY * wS + wZ * wC;
 #ifdef USE_ALPHAHASH
   vPosition = vec3( position );
 #endif`;
@@ -127,7 +135,8 @@ transformed.z = wY * wS + position.z * wC;
   if (normals)
     vs = vs.replace(
       '#include <beginnormal_vertex>',
-      `${setup}vec3 objectNormal = vec3(normal.x, normal.y * wC - normal.z * wS, normal.y * wS + normal.z * wC);
+      `${setup}vec3 kN = vec3(normal.x, normal.y * kC - normal.z * kS, normal.y * kS + normal.z * kC);
+vec3 objectNormal = vec3(kN.x, kN.y * wC - kN.z * wS, kN.y * wS + kN.z * wC);
 #ifdef USE_TANGENT
   vec3 objectTangent = vec3( tangent.xyz );
 #endif`,

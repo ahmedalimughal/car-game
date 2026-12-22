@@ -39,9 +39,10 @@ export class PlayerVehicle {
     // headlights (real spot lights)
     const p = this.mesh.parts;
     for (const sx of [-1, 1]) {
-      const l = new THREE.SpotLight(custom.headlight === 'ice' ? '#d6e8ff' : custom.headlight === 'white' ? '#f2f6ff' : '#ffe8c0', 0, 70, 0.5, 0.45, 1.3);
+      const l = new THREE.SpotLight(custom.headlight === 'ice' ? '#d6e8ff' : custom.headlight === 'white' ? '#f2f6ff' : '#fff0d6', 0, 95, 0.55, 0.45, 1.1);
       l.position.set(sx * p.headlightX, p.headlightY, p.headlightZ);
-      l.target.position.set(sx * p.headlightX * 0.6, 0, p.headlightZ + 20);
+      // aimed low and far, like dipped beams: lights the road ahead rather than a pool in front of the bumper
+      l.target.position.set(sx * p.headlightX * 0.6, 0, p.headlightZ + 38);
       l.castShadow = quality >= 3 && sx === 1;
       if (l.castShadow) l.shadow.mapSize.set(512, 512);
       this.mesh.body.add(l, l.target);
@@ -121,14 +122,14 @@ export class PlayerVehicle {
 
     this.syncVisuals(dt, input, nightFactor);
     // tyre smoke while drifting / burning out
-    if (p.skid > 0.35 && p.speed > 3 && p.grounded) {
+    if (p.smoke > 0.3 && p.speed > 3 && p.grounded) {
       const fx = Math.sin(p.heading), fz = Math.cos(p.heading);
       const rx = -fz, rz = fx;
       for (const side of [-1, 1]) {
-        if (Math.random() < p.skid * 0.6) {
+        if (Math.random() < (p.smoke - 0.2) * 0.5) {
           const wx = p.x - fx * this.spec.wheelbase * 0.5 + rx * side * this.spec.width * 0.42;
           const wz = p.z - fz * this.spec.wheelbase * 0.5 + rz * side * this.spec.width * 0.42;
-          this.smoke.emit(wx, p.y + 0.25, wz, 0.9, '#d9d9d9');
+          this.smoke.emit(wx, p.y + 0.25, wz, 0.6, '#d9d9d9');
         }
       }
     }
@@ -225,7 +226,7 @@ export class PlayerVehicle {
     mats.tail.emissiveIntensity = braking ? 3.2 : this.headlightsOn ? 1.0 : 0.05;
     mats.tail.emissive.set(reversing && !braking ? '#ffffff' : '#ff1a10');
     mats.head.emissiveIntensity = this.headlightsOn ? 3.5 : 0.0;
-    const lightIntensity = this.headlightsOn ? 40 + nightFactor * 60 : 0;
+    const lightIntensity = this.headlightsOn ? 50 + nightFactor * 130 : 0;
     for (const l of this.headlights) {
       l.intensity = lightIntensity;
       l.visible = this.headlightsOn;
@@ -252,7 +253,7 @@ export class PlayerVehicle {
 
 /** Pooled billboard smoke puffs (tyre smoke, engine smoke). */
 class Smoke {
-  private sprites: { s: THREE.Sprite; life: number; vy: number; grow: number }[] = [];
+  private sprites: { s: THREE.Sprite; life: number; vy: number; grow: number; size: number }[] = [];
   private scene: THREE.Scene;
   private tex: THREE.Texture;
   private idx = 0;
@@ -271,7 +272,7 @@ class Smoke {
       const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.tex, transparent: true, depthWrite: false, opacity: 0 }));
       s.visible = false;
       scene.add(s);
-      this.sprites.push({ s, life: 0, vy: 0, grow: 0 });
+      this.sprites.push({ s, life: 0, vy: 0, grow: 0, size: 1 });
     }
   }
   emit(x: number, y: number, z: number, size: number, color: string) {
@@ -280,17 +281,19 @@ class Smoke {
     p.s.scale.setScalar(size);
     (p.s.material as THREE.SpriteMaterial).color.set(color);
     p.life = 1;
-    p.vy = 0.6 + Math.random() * 0.5;
-    p.grow = 1.8 + Math.random();
+    p.size = size;
+    p.vy = 0.5 + Math.random() * 0.4;
+    p.grow = 1.5 + Math.random();
     p.s.visible = true;
   }
   update(dt: number) {
     for (const p of this.sprites) {
       if (p.life <= 0) continue;
-      p.life -= dt * 0.55;
+      p.life -= dt * 0.8;
       p.s.position.y += p.vy * dt;
-      p.s.scale.multiplyScalar(1 + p.grow * dt);
-      (p.s.material as THREE.SpriteMaterial).opacity = Math.max(0, p.life * 0.45);
+      // grows linearly to about 2.5x over its life (compounding per frame made puffs tens of metres wide)
+      p.s.scale.setScalar(p.size * (1 + p.grow * (1 - p.life)));
+      (p.s.material as THREE.SpriteMaterial).opacity = Math.max(0, p.life * 0.35);
       if (p.life <= 0) p.s.visible = false;
     }
   }

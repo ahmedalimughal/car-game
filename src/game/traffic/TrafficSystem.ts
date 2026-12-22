@@ -5,7 +5,7 @@ import { buildVehicleMesh, createVehicleMaterials, type ModelKind, type VehicleM
 import { getCarModel } from '../vehicle/carModels';
 import { VEHICLES, randomPlate } from '../vehicle/catalog';
 import { mulberry32, pedestrianGeom, signalPoleGeom } from '../world/props';
-import { footpathWidth, hasFootpath } from '../world/streets';
+import { FootpathNav, Pedestrian } from './pedestrians';
 import { getPeopleModels, loadPeopleModels, peopleDepthMaterial, setWalkMatrix, type PeopleModels } from '../world/people';
 
 /**
@@ -95,6 +95,7 @@ export class TrafficSystem {
   private sharedMats: Omit<VehicleMaterials, 'paint' | 'plate' | 'art' | 'rider'>;
   private paintMats: THREE.MeshPhysicalMaterial[];
   private pedestrians: Pedestrian[] = [];
+  private walk: FootpathNav;
   /** Simple built-in figure, used until (or if) the character models load. */
   private pedMesh: THREE.InstancedMesh | null;
   /**
@@ -134,6 +135,7 @@ export class TrafficSystem {
     this.buildSignals();
     this.createPool();
     // pedestrians
+    this.walk = new FootpathNav(this.net, world.roadGeo, this.rng);
     const pedCount = [12, 24, 36, 50][quality];
     this.pedMesh = new THREE.InstancedMesh(pedestrianGeom(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }), pedCount);
     this.pedShadows = quality >= 2;
@@ -701,7 +703,6 @@ export class TrafficSystem {
 
   // ---------------- pedestrians ----------------
   private updatePedestrians(dt: number, player: { x: number; z: number; speed: number }) {
-    const net = this.net;
     const m = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const up = new THREE.Vector3(0, 1, 0);
@@ -712,77 +713,36 @@ export class TrafficSystem {
     const slot = people ? (people.frame = (people.frame + 1) % 3) : 0;
     this.pedestrians.forEach((p, i) => {
       if (!p.active || Math.hypot(p.x - player.x, p.z - player.z) > 170) {
-        // respawn on a sidewalk near the player
+        // respawn on a footpath near the player (one try per frame)
         const ang = this.rng() * Math.PI * 2, dist = 30 + this.rng() * 120;
-        const h = net.nearest(player.x + Math.cos(ang) * dist, player.z + Math.sin(ang) * dist, 50, (r) => r.t >= 3 && hasFootpath(r));
         p.active = false;
-        if (h && net.nodeY[net.roads[h.road].p[h.seg]] < 0.2) {
-          const r = net.roads[h.road];
-          p.road = h.road;
-          p.seg = h.seg;
-          p.t = h.t;
-          p.side = this.rng() < 0.5 ? 1 : -1;
-          p.dir = this.rng() < 0.5 ? 1 : -1;
-          // somewhere across the footpath, keeping clear of the kerb and the outer edge
-          p.offset = r.w / 2 + footpathWidth(r) * (0.3 + this.rng() * 0.4);
-          p.speed = 1.0 + this.rng() * 0.6;
-          p.active = true;
-          p.dodge = 0;
-          p.crossing = false;
-          p.idle = this.rng() < 0.25 ? 5 + this.rng() * 20 : 0;
-        }
+        this.walk.spawn(p, player.x + Math.cos(ang) * dist, player.z + Math.sin(ang) * dist);
       }
       if (p.active) {
-        const r = net.roads[p.road];
-        const a = r.p[p.seg], b = r.p[p.seg + 1];
-        const dx = net.nodeX[b] - net.nodeX[a], dz = net.nodeZ[b] - net.nodeZ[a];
-        const L = Math.hypot(dx, dz) || 1;
-        // stop for a while only on the footpath, never out in a junction or crossing
-        const standing = p.idle > 0 && p.onWalk;
-        if (standing) p.idle -= dt;
-        else p.t += (p.dir * p.speed * dt) / L;
-        if (p.t > 1 || p.t < 0) {
-          p.seg += p.dir;
-          if (p.seg < 0 || p.seg >= r.p.length - 1) {
-            p.dir *= -1;
-            p.seg = Math.max(0, Math.min(r.p.length - 2, p.seg));
-          }
-          p.t = p.dir > 0 ? 0 : 1;
-        }
-        const ux = dx / L, uz = dz / L;
-        // right normal = (-uz, ux)
-        let x = net.nodeX[a] + dx * p.t - uz * p.offset * p.side;
-        let z = net.nodeZ[a] + dz * p.t + ux * p.offset * p.side;
-        // dodge a fast approaching player car
-        const ddx = x - player.x, ddz = z - player.z;
-        const pd = Math.hypot(ddx, ddz);
-        if (pd < 6 && player.speed > 2) p.dodge = Math.min(2.5, p.dodge + dt * 6);
+        // a car bearing down on them: step back from the kerb, or hurry across
+        const pd = Math.hypot(p.x - player.x, p.z - player.z);
+        if (pd < 7 && player.speed > 2) p.dodge = Math.min(1, p.dodge + dt * 4);
         else p.dodge = Math.max(0, p.dodge - dt);
-        if (p.dodge > 0 && pd > 0.01) {
-          x += (ddx / pd) * p.dodge;
-          z += (ddz / pd) * p.dodge;
-        }
-        p.x = x;
-        p.z = z;
-        q.setFromAxisAngle(up, Math.atan2(ux * p.dir, uz * p.dir));
-        const walkY = this.world.footpathAt(x, z);
-        p.onWalk = walkY !== null;
-        const ground = walkY ?? 0; // up on the footpath, or down at a crossing
-        // walk cycle: about 1.4 m per stride; ease into and out of standing still
-        const moving = standing ? 0 : 1;
-        p.amp += (moving - p.amp) * Math.min(1, dt * 4);
-        p.phase += dt * p.speed * 4.5 * p.amp;
+        this.walk.step(p, dt);
+        // they only ever stand still on a footpath, never mid-road
+        const standing = p.idle > 0 && !p.route;
+        q.setFromAxisAngle(up, p.heading);
+        // walk cycle: 1.4 m per stride (two steps), so the planted foot doesn't slide; ease in and out
+        p.amp += ((standing ? 0 : 1) - p.amp) * Math.min(1, dt * 4);
+        p.phase += dt * p.speed * (1 + p.dodge * (p.route ? 1 : -0.5)) * 4.5 * p.amp;
+        const s = 0.94 + 0.12 * ((p.look * 97) % 1);
         if (people && counts) {
           const v = Math.min(people.meshes.length - 1, Math.floor(p.look * people.meshes.length));
           const k = counts[v]++;
-          // the body is highest as the legs pass each other
-          pos.set(x, ground + 0.01 + 0.03 * p.amp * (1 - Math.abs(Math.sin(p.phase))), z);
-          scale.setScalar(0.94 + 0.12 * ((p.look * 97) % 1));
+          // hips drop as the legs spread (both feet stay on the ground) and rise as they pass
+          const legAngle = 0.42 * p.amp * Math.sin(p.phase);
+          pos.set(p.x, p.y - 0.93 * s * (1 - Math.cos(legAngle)), p.z);
+          scale.setScalar(s);
           m.compose(pos, q, scale);
           setWalkMatrix(people.ring[v][slot].array as Float32Array, k, m, p.phase, p.amp);
         } else if (this.pedMesh) {
           const walk = p.amp * Math.abs(Math.sin(p.phase));
-          m.compose(pos.set(x, ground + 0.03 + walk * 0.05, z), q, scale.set(1, 1, 1));
+          m.compose(pos.set(p.x, p.y + 0.03 + walk * 0.05, p.z), q, scale.set(1, 1, 1));
           this.pedMesh.setMatrixAt(i, m);
         }
       } else if (this.pedMesh) {
@@ -831,26 +791,4 @@ export class TrafficSystem {
   }
 }
 
-class Pedestrian {
-  active = false;
-  road = 0;
-  seg = 0;
-  t = 0;
-  side = 1;
-  dir = 1;
-  offset = 4;
-  speed = 1.2;
-  x = 0;
-  z = 0;
-  dodge = 0;
-  crossing = false;
-  idle = 0;
-  /** On a footpath (as of the last frame), where standing still is allowed. */
-  onWalk = true;
-  /** Picks the character model and size. */
-  look = 0;
-  /** Walk cycle phase (radians) and amount (0 standing .. 1 walking). */
-  phase = 0;
-  amp = 0;
-}
 

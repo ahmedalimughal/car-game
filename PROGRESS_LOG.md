@@ -71,6 +71,18 @@ npm run build        # production build (tsc + vite)
 - FPS (Intel UHD 730, frame rok kar naapa): Low par log ~0.6–1.7 ms/frame lete hain (~120 → ~105 FPS); High par farq noise ke andar.
 - Baqi: kapre Western hain (pack mein American police, "Los Santos" shirt waghera); Karachi ke liye shalwar kameez/dupatta wale models baad mein add karne hain. Chehre 256 px atlas mein thore dhundle.
 
+### Pedestrians ka chalna (22 Dec 2026) — ho gaya
+- Naya `src/game/traffic/pedestrians.ts` (`FootpathNav`): log bilkul usi footpath geometry par chalte hain jo ChunkBuilder banata hai (mitred edges, kerb se fixed doori).
+- Junction par: corner ke footpath se mur kar agli sadak par (~40%), junction ke munh par seedha sadak paar (~45%, kerb se utar kar/chadh kar, traffic rukta hai), ya wapas. Seedhi chalti sadak par aage, dead end par wapas.
+- Khare sirf footpath par hote hain; gaari aaye to kerb se peeche hat-te hain, ya sadak paar karte waqt tez chalte hain. Mur-ne par smooth turn.
+- Animation: ghutna (knee) mudta hai jab taang aage jhoolti hai (pair zameen se uthta hai); hips taangein phailne par neeche aate hain (pair zameen par rehte hain).
+- Test (90 s simulation, 2 jagah): seedhe chalte waqt kabhi sadak par nahi; corner route par ~1% (map data mein sadak corner ke upar se shuru hoti hai).
+
+### Dust, sun glare, raat (22 Dec 2026) — ho gaya
+- **Dust/smoke**: tyre smoke har aam mor par nikalta tha (saamne ke pahiyon ka slip bhi gina jata tha), aur puff har frame compound hokar ~60x bara (~50 m) ho jata tha. Ab `VehiclePhysics.smoke` sirf asli sliding (drift, wheelspin, handbrake) par, aur puff seedha ~2.5x tak barhta hai (`PlayerVehicle.ts` → `Smoke`).
+- **Sun saamne**: Sky shader ka sun disc HDR mein bohot roshan tha, bloom poori screen safed kar deta tha. Ab sky ki roshni 2.5 par cap (`Environment.ts` → `tameSky`).
+- **Raat**: hemisphere light, chaand, night exposure aur fog colour barhaye; headlights zyada roshan aur door tak (`PlayerVehicle.ts`). Low par street lamps ki asli lights ab bhi nahi hain (performance), sirf ambient se.
+
 ### Audit mein mili problems (abhi fix karni hain)
 1. ~~**Bara safed/grey mesh** / junction discs~~ — theek ho gaya (upar dekhein).
 2. ~~**Pedestrians capsules hain**~~ — asli 3D log lag gaye (upar dekhein). Bike/rickshaw riders abhi bhi capsules (`VehicleModel.ts` → `riderGeom`).

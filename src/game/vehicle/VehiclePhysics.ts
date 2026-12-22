@@ -63,6 +63,7 @@ export class VehiclePhysics {
   rearSlip = 0;
   wheelSpin = 0;
   skid = 0; // 0..1 tyre squeal intensity
+  smoke = 0; // 0..1 tyre smoke (sliding rear tyres, wheelspin, handbrake)
   wheelRot = 0; // accumulated wheel rotation (rad)
   lastShift = 0;
   // sprung body
@@ -411,6 +412,9 @@ export class VehiclePhysics {
     this.rearSlip = alphaR;
     const slipMag = Math.max(Math.abs(alphaR) - 0.1, Math.abs(alphaF) - 0.12, 0) * 3 + Math.min(1, spin) * 0.8 + (input.handbrake && speed > 2 ? 0.6 : 0) + (brakeIn > 0.8 && speed > 8 && surf < 0.85 ? 0.3 : 0);
     this.skid += (Math.min(1, slipMag) * Math.min(1, speed / 4) - this.skid) * Math.min(1, dt * 10);
+    // tyre smoke needs real sliding (drift, wheelspin, handbrake), not the front tyres scrubbing through a turn
+    const smokeMag = Math.max(Math.abs(alphaR) - 0.2, 0) * 2.5 + Math.max(0, Math.min(1, spin) - 0.2) + (input.handbrake && speed > 4 ? 0.5 : 0);
+    this.smoke += (Math.min(1, smokeMag) * Math.min(1, speed / 4) - this.smoke) * Math.min(1, dt * 8);
   }
 
   /** Sprung-body dynamics: heave/pitch/roll from accelerations and per-wheel ground height (bumps). */

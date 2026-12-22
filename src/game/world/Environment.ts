@@ -68,9 +68,11 @@ export class Environment {
     this.shadowsEnabled = quality >= 1;
     this.sky = new Sky();
     this.sky.scale.setScalar(20000);
+    tameSky(this.sky);
     scene.add(this.sky);
     this.envSky = new Sky();
     this.envSky.scale.setScalar(1000);
+    tameSky(this.envSky);
     this.envScene.add(this.envSky);
 
     this.sun = new THREE.DirectionalLight('#fff4e0', 3);
@@ -219,7 +221,7 @@ export class Environment {
     u.rayleigh.value = this.cur.rayleigh * (0.6 + day * 0.4);
     u.mieCoefficient.value = 0.005 + this.cur.clouds * 0.01;
     u.mieDirectionalG.value = 0.85;
-    this.renderer.toneMappingExposure = 0.5 + day * 0.08 + this.nightFactor * 0.35;
+    this.renderer.toneMappingExposure = 0.5 + day * 0.08 + this.nightFactor * 0.5;
 
     // lights
     const warm = THREE.MathUtils.smoothstep(sunUp, 0.0, 0.35);
@@ -227,8 +229,8 @@ export class Environment {
     // daytime: the sun; at night a cool, dim moon from the opposite side of the sky lights the city
     const moon = this.nightFactor > 0.5;
     const lightDir = moon ? new THREE.Vector3(-this.sunDir.x, Math.max(0.35, -this.sunDir.y), -this.sunDir.z).normalize() : this.sunDir;
-    this.sun.intensity = moon ? 1.1 * (1 - this.cur.clouds * 0.5) : this.cur.sun * day;
-    if (moon) this.sun.color.set('#9fb4ff');
+    this.sun.intensity = moon ? 1.9 * (1 - this.cur.clouds * 0.4) : this.cur.sun * day;
+    if (moon) this.sun.color.set('#a9bcff');
     // snap the shadow camera to a coarse grid so shadow texels do not shimmer while driving
     const snapped = new THREE.Vector3(Math.round(focus.x / 2) * 2, focus.y, Math.round(focus.z / 2) * 2);
     this.sun.position.copy(snapped).addScaledVector(lightDir, 300);
@@ -236,12 +238,13 @@ export class Environment {
     this.sun.castShadow = this.shadowsEnabled && (day > 0.05 || moon);
     const night = this.nightFactor;
     // modest sky fill by day keeps sun/shadow contrast high; overcast days lean on fill light instead
-    this.hemi.intensity = 0.2 + day * (0.22 + this.cur.clouds * 0.35) + night * 0.55;
-    this.hemi.color.setRGB(0.55 + day * 0.25, 0.62 + day * 0.25, 0.85 + day * 0.1).lerp(new THREE.Color('#3a4a7a'), night * 0.6);
-    this.hemi.groundColor.setRGB(0.45 * day + 0.08, 0.4 * day + 0.07, 0.3 * day + 0.08);
+    // night: the city's own glow (street lights, signs, sky glow) keeps roads and buildings readable
+    this.hemi.intensity = 0.2 + day * (0.22 + this.cur.clouds * 0.35) + night * 1.35;
+    this.hemi.color.setRGB(0.55 + day * 0.25, 0.62 + day * 0.25, 0.85 + day * 0.1).lerp(new THREE.Color('#6676a6'), night * 0.6);
+    this.hemi.groundColor.setRGB(0.45 * day + 0.08 + night * 0.14, 0.4 * day + 0.07 + night * 0.11, 0.3 * day + 0.08 + night * 0.08);
 
     // fog colour follows sky brightness
-    const nightFog = new THREE.Color('#0b1018');
+    const nightFog = new THREE.Color('#161e2b');
     const duskFog = new THREE.Color('#d39a6a');
     const fogC = this.cur.fogColor.clone();
     const dusk = Math.max(0, 1 - Math.abs(sunUp - 0.03) / 0.12) * (1 - this.cur.clouds * 0.6);
@@ -341,6 +344,19 @@ export class Environment {
     for (const l of this.poolLights) this.scene.remove(l);
     this.scene.remove(this.sky, this.sun, this.hemi, this.rain, this.clouds, this.stars);
   }
+}
+
+/**
+ * The sky shader's sun disc is hundreds of times brighter than anything else in the frame. Bloom spread
+ * that over the whole screen when driving towards a low sun (the road and even the player's car vanished in
+ * white), and it blew out reflections. Capped, the disc still reads as pure white.
+ */
+function tameSky(sky: Sky) {
+  const m = sky.material;
+  const before = m.fragmentShader;
+  m.fragmentShader = before.replace('gl_FragColor = vec4( texColor, 1.0 );', 'gl_FragColor = vec4( min( texColor, vec3( 2.5 ) ), 1.0 );');
+  if (m.fragmentShader === before) console.warn('[sky] could not cap the sun brightness (three.js Sky shader changed)');
+  m.needsUpdate = true;
 }
 
 function cloudTexture() {
