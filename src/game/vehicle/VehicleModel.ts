@@ -369,8 +369,9 @@ export interface VehicleMesh {
  * Build a renderable vehicle: parts merged per material (few draw calls), wheels separate.
  * A catalogue car whose 3D model has been loaded (see carModels.ts) is built from that model.
  */
-export function buildVehicleMesh(kind: ModelKind, spec: VehicleSpec | undefined, mats: VehicleMaterials, seed = 0, wheelStyle = 0, castShadow = true, opts: { lod: number; player: boolean } = { lod: 1, player: false }): VehicleMesh {
-  if (spec) {
+export function buildVehicleMesh(kind: ModelKind, spec: VehicleSpec | undefined, mats: VehicleMaterials, seed = 0, wheelStyle = 0, castShadow = true, opts: { lod: number; player: boolean; procedural?: boolean } = { lod: 1, player: false }): VehicleMesh {
+  // procedural: always the built-in body, even when the car has a 3D model (the light far copy of traffic)
+  if (spec && !opts.procedural) {
     const model = getCarModel(spec.id, opts.lod === 0 ? 'full' : 'traffic');
     if (model) return buildModelMesh(model, mats, castShadow, opts.player);
   }
@@ -453,6 +454,12 @@ function buildModelMesh(model: PreparedModel, mats: VehicleMaterials, castShadow
   mats.amber.polygonOffsetFactor = -2;
   mats.amber.polygonOffsetUnits = -2;
   const amberGroups: Partial<Record<'amberL' | 'amberR', THREE.Group>> = {};
+  // The player's full model can be 200-350k triangles; drawing it a second time into the shadow map costs a
+  // lot on integrated GPUs. Its lighter traffic copy casts the shadow instead, from a layer only the shadow
+  // camera sees (the shadow looks the same).
+  const proxy = player && castShadow ? getCarModel(model.id, 'traffic') : null;
+  const shadowProxy = proxy && proxy !== model && proxy.tris < model.tris ? proxy : null;
+  const castOwn = castShadow && !shadowProxy;
 
   const lamp = (mesh: THREE.Mesh, src: THREE.Material, ctrl: THREE.MeshStandardMaterial) => {
     if (!(src as THREE.MeshStandardMaterial).isMeshStandardMaterial) return src;
@@ -483,7 +490,7 @@ function buildModelMesh(model: PreparedModel, mats: VehicleMaterials, castShadow
     else material = p.material!;
     mesh.geometry = geom;
     mesh.material = material;
-    mesh.castShadow = castShadow && p.role !== 'glass';
+    mesh.castShadow = castOwn && p.role !== 'glass';
     mesh.receiveShadow = p.role === 'paint' || p.role === 'body';
     if (p.role === 'glass') mesh.renderOrder = 2;
     parent.add(mesh);
@@ -518,6 +525,24 @@ function buildModelMesh(model: PreparedModel, mats: VehicleMaterials, castShadow
     wheelPivots.push(pivot);
     wheelSpinners.push(spin);
   }
+  if (shadowProxy) {
+    const caster = (parent: THREE.Object3D, p: Piece) => {
+      if (p.role === 'glass') return;
+      const m = new THREE.Mesh(p.geom, shadowProxyMaterial);
+      m.castShadow = true;
+      m.layers.set(SHADOW_ONLY_LAYER);
+      m.name = 'shadowProxy';
+      parent.add(m);
+    };
+    for (const p of shadowProxy.pieces) caster(body, p);
+    // wheels: the shadow of a round wheel doesn't change as it spins, so the proxy's wheels just sit in place
+    for (const w of shadowProxy.wheels) {
+      const g = new THREE.Group();
+      g.position.set(w.x, w.y, w.z);
+      for (const p of [...w.spin, ...w.fixed]) caster(g, p);
+      root.add(g);
+    }
+  }
   const parts: VehicleParts = {
     parts: new Map(),
     wheels,
@@ -544,6 +569,10 @@ function buildModelMesh(model: PreparedModel, mats: VehicleMaterials, castShadow
     },
   };
 }
+
+/** Objects on this layer are drawn only into the sun's shadow map (see Environment), never on screen. */
+export const SHADOW_ONLY_LAYER = 1;
+const shadowProxyMaterial = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
 
 const contactShadowGeom = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
 let _contactMat: THREE.MeshBasicMaterial | null = null;

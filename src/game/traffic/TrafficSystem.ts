@@ -2,8 +2,11 @@ import * as THREE from 'three';
 import type { World } from '../world/World';
 import type { RoadNetwork } from '../world/RoadNetwork';
 import { buildVehicleMesh, createVehicleMaterials, type ModelKind, type VehicleMaterials, type VehicleMesh } from '../vehicle/VehicleModel';
+import { getCarModel } from '../vehicle/carModels';
 import { VEHICLES, randomPlate } from '../vehicle/catalog';
 import { mulberry32, pedestrianGeom, signalPoleGeom } from '../world/props';
+import { footpathWidth, hasFootpath } from '../world/streets';
+import { getPeopleModels, loadPeopleModels, peopleDepthMaterial, setWalkMatrix, type PeopleModels } from '../world/people';
 
 /**
  * AI traffic for Pakistani roads:
@@ -18,7 +21,11 @@ type AgentState = 'drive' | 'stunned';
 interface Agent {
   id: number;
   kind: ModelKind;
+  /** the copy on screen: `detail` near the player, `lite` (if any) further away */
   mesh: VehicleMesh;
+  detail: VehicleMesh;
+  /** built-in light body for a car drawn from a 3D model, shown beyond DETAIL_FAR */
+  lite: VehicleMesh | null;
   len: number;
   width: number;
   from: number;
@@ -60,6 +67,14 @@ interface SignalController {
 
 const PHASE_DUR = [16, 3, 1.5, 14, 3, 1.5];
 
+/**
+ * Traffic cars with a 3D model (20-130k triangles each) show it only near the player; further away they
+ * switch to the built-in body, which looks the same at that size and costs a fraction. Two distances so a
+ * car at the boundary doesn't flicker between the two.
+ */
+const DETAIL_NEAR = 45;
+const DETAIL_FAR = 55;
+
 export interface TrafficEvents {
   horn(x: number, z: number, kind: ModelKind): void;
   playerHitVehicle(speed: number, kind: ModelKind): void;
@@ -80,7 +95,15 @@ export class TrafficSystem {
   private sharedMats: Omit<VehicleMaterials, 'paint' | 'plate' | 'art' | 'rider'>;
   private paintMats: THREE.MeshPhysicalMaterial[];
   private pedestrians: Pedestrian[] = [];
-  private pedMesh: THREE.InstancedMesh;
+  /** Simple built-in figure, used until (or if) the character models load. */
+  private pedMesh: THREE.InstancedMesh | null;
+  /**
+   * One instanced mesh per character model. Each has three instance-matrix buffers used in turn: writing to
+   * a buffer the GPU may still be drawing from the frame before stalls the whole frame on some drivers.
+   */
+  private people: { meshes: THREE.InstancedMesh[]; ring: THREE.InstancedBufferAttribute[][]; frame: number } | null = null;
+  private pedShadows: boolean;
+  private disposed = false;
   density = 1;
   maxAgents = 40;
   spawnRadius = 260;
@@ -113,14 +136,46 @@ export class TrafficSystem {
     // pedestrians
     const pedCount = [12, 24, 36, 50][quality];
     this.pedMesh = new THREE.InstancedMesh(pedestrianGeom(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }), pedCount);
-    this.pedMesh.castShadow = quality >= 2;
+    this.pedShadows = quality >= 2;
+    this.pedMesh.castShadow = this.pedShadows;
     this.pedMesh.frustumCulled = false;
     const clothes = ['#f1ece2', '#d8d2c0', '#3f5d7a', '#7a2e3a', '#2f5d46', '#9a7a4e', '#5a5a5a', '#c8a2c8', '#1f2a44', '#e0c070'];
     for (let i = 0; i < pedCount; i++) {
-      this.pedestrians.push(new Pedestrian());
+      const p = new Pedestrian();
+      p.look = this.rng();
+      p.phase = this.rng() * Math.PI * 2;
+      this.pedestrians.push(p);
       this.pedMesh.setColorAt(i, new THREE.Color(clothes[i % clothes.length]));
     }
     scene.add(this.pedMesh);
+    const models = getPeopleModels();
+    if (models) this.usePeople(models);
+    else void loadPeopleModels().then((m) => m && !this.disposed && this.usePeople(m));
+  }
+
+  /** Swap the built-in figures for the character models. */
+  private usePeople(models: PeopleModels) {
+    const cap = this.pedestrians.length;
+    const ring: THREE.InstancedBufferAttribute[][] = [];
+    const meshes = models.geometries.map((g) => {
+      const mesh = new THREE.InstancedMesh(g, models.material, cap);
+      const bufs = [0, 1, 2].map(() => new THREE.InstancedBufferAttribute(new Float32Array(cap * 16), 16).setUsage(THREE.DynamicDrawUsage));
+      ring.push(bufs);
+      mesh.instanceMatrix = bufs[0];
+      mesh.count = 0;
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      mesh.castShadow = this.pedShadows;
+      mesh.customDepthMaterial = peopleDepthMaterial();
+      this.scene.add(mesh);
+      return mesh;
+    });
+    this.people = { meshes, ring, frame: 0 };
+    if (this.pedMesh) {
+      this.scene.remove(this.pedMesh);
+      this.pedMesh.dispose();
+      this.pedMesh = null;
+    }
   }
 
   // ---------------- signals ----------------
@@ -267,12 +322,19 @@ export class TrafficSystem {
       };
       if (kind === 'rickshaw') mats.art = new THREE.MeshStandardMaterial({ color: this.rng() < 0.5 ? '#1a1a1a' : '#e7c21b', roughness: 0.7, side: THREE.DoubleSide });
       if (kind === 'qingqi') mats.paint = this.paintMats[4];
-      const mesh = buildVehicleMesh(kind, spec, mats, seed, Math.floor(this.rng() * 3), false);
+      const wheelStyle = Math.floor(this.rng() * 3);
+      const mesh = buildVehicleMesh(kind, spec, mats, seed, wheelStyle, false);
       mesh.root.visible = false;
       this.scene.add(mesh.root);
+      let lite: VehicleMesh | null = null;
+      if (spec && getCarModel(spec.id, 'traffic')) {
+        lite = buildVehicleMesh(kind, spec, mats, seed, wheelStyle, false, { lod: 1, player: false, procedural: true });
+        lite.root.visible = false;
+        this.scene.add(lite.root);
+      }
       const desiredBase = { bus: 11, truck: 10, rickshaw: 10, qingqi: 9, bike: 14, van: 12 }[kind as string] ?? 15;
       this.agents.push({
-        id: i, kind, mesh, len: mesh.parts.length, width: mesh.parts.width, from: 0, to: 0, road: 0, s: 0, edgeLen: 1, speed: 0,
+        id: i, kind, mesh, detail: mesh, lite, len: mesh.parts.length, width: mesh.parts.width, from: 0, to: 0, road: 0, s: 0, edgeLen: 1, speed: 0,
         desired: desiredBase * (0.85 + this.rng() * 0.35), lane: 0, laneOffset: 0, laneTarget: 0, next: null, turnSign: 0,
         state: 'drive', stunTimer: 0, honkCooldown: 5 + this.rng() * 10, blockedTime: 0, x: 0, z: 0, y: 0, heading: 0, wheelRot: 0,
         active: false, aggressiveness: this.rng(), stopForSignal: false,
@@ -539,6 +601,16 @@ export class TrafficSystem {
       this.place(a);
 
       // ---- visuals ----
+      if (a.lite) {
+        const d2 = (a.x - player.x) ** 2 + (a.z - player.z) ** 2;
+        const near = d2 < (a.mesh === a.detail ? DETAIL_FAR : DETAIL_NEAR) ** 2;
+        const want = near ? a.detail : a.lite;
+        if (want !== a.mesh) {
+          a.mesh.root.visible = false;
+          want.root.visible = true;
+          a.mesh = want;
+        }
+      }
       const m = a.mesh;
       m.root.position.set(a.x, a.y, a.z);
       m.root.rotation.y = a.heading;
@@ -633,11 +705,16 @@ export class TrafficSystem {
     const m = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const up = new THREE.Vector3(0, 1, 0);
+    const pos = new THREE.Vector3();
+    const scale = new THREE.Vector3();
+    const people = this.people;
+    const counts = people ? people.meshes.map(() => 0) : null;
+    const slot = people ? (people.frame = (people.frame + 1) % 3) : 0;
     this.pedestrians.forEach((p, i) => {
       if (!p.active || Math.hypot(p.x - player.x, p.z - player.z) > 170) {
         // respawn on a sidewalk near the player
         const ang = this.rng() * Math.PI * 2, dist = 30 + this.rng() * 120;
-        const h = net.nearest(player.x + Math.cos(ang) * dist, player.z + Math.sin(ang) * dist, 50, (r) => r.t >= 3 && r.t <= 7 && !r.br);
+        const h = net.nearest(player.x + Math.cos(ang) * dist, player.z + Math.sin(ang) * dist, 50, (r) => r.t >= 3 && hasFootpath(r));
         p.active = false;
         if (h && net.nodeY[net.roads[h.road].p[h.seg]] < 0.2) {
           const r = net.roads[h.road];
@@ -646,7 +723,8 @@ export class TrafficSystem {
           p.t = h.t;
           p.side = this.rng() < 0.5 ? 1 : -1;
           p.dir = this.rng() < 0.5 ? 1 : -1;
-          p.offset = r.w / 2 + 1.0 + this.rng() * 1.0;
+          // somewhere across the footpath, keeping clear of the kerb and the outer edge
+          p.offset = r.w / 2 + footpathWidth(r) * (0.3 + this.rng() * 0.4);
           p.speed = 1.0 + this.rng() * 0.6;
           p.active = true;
           p.dodge = 0;
@@ -659,7 +737,9 @@ export class TrafficSystem {
         const a = r.p[p.seg], b = r.p[p.seg + 1];
         const dx = net.nodeX[b] - net.nodeX[a], dz = net.nodeZ[b] - net.nodeZ[a];
         const L = Math.hypot(dx, dz) || 1;
-        if (p.idle > 0) p.idle -= dt;
+        // stop for a while only on the footpath, never out in a junction or crossing
+        const standing = p.idle > 0 && p.onWalk;
+        if (standing) p.idle -= dt;
         else p.t += (p.dir * p.speed * dt) / L;
         if (p.t > 1 || p.t < 0) {
           p.seg += p.dir;
@@ -684,16 +764,44 @@ export class TrafficSystem {
         }
         p.x = x;
         p.z = z;
-        const walk = p.idle > 0 ? 0 : Math.abs(Math.sin(this.time * 6 * p.speed + i));
         q.setFromAxisAngle(up, Math.atan2(ux * p.dir, uz * p.dir));
-        m.compose(new THREE.Vector3(x, 0.03 + walk * 0.05, z), q, new THREE.Vector3(1, 1, 1));
-        this.pedMesh.setMatrixAt(i, m);
-      } else {
+        const walkY = this.world.footpathAt(x, z);
+        p.onWalk = walkY !== null;
+        const ground = walkY ?? 0; // up on the footpath, or down at a crossing
+        // walk cycle: about 1.4 m per stride; ease into and out of standing still
+        const moving = standing ? 0 : 1;
+        p.amp += (moving - p.amp) * Math.min(1, dt * 4);
+        p.phase += dt * p.speed * 4.5 * p.amp;
+        if (people && counts) {
+          const v = Math.min(people.meshes.length - 1, Math.floor(p.look * people.meshes.length));
+          const k = counts[v]++;
+          // the body is highest as the legs pass each other
+          pos.set(x, ground + 0.01 + 0.03 * p.amp * (1 - Math.abs(Math.sin(p.phase))), z);
+          scale.setScalar(0.94 + 0.12 * ((p.look * 97) % 1));
+          m.compose(pos, q, scale);
+          setWalkMatrix(people.ring[v][slot].array as Float32Array, k, m, p.phase, p.amp);
+        } else if (this.pedMesh) {
+          const walk = p.amp * Math.abs(Math.sin(p.phase));
+          m.compose(pos.set(x, ground + 0.03 + walk * 0.05, z), q, scale.set(1, 1, 1));
+          this.pedMesh.setMatrixAt(i, m);
+        }
+      } else if (this.pedMesh) {
         m.makeScale(0, 0, 0);
         this.pedMesh.setMatrixAt(i, m);
       }
     });
-    this.pedMesh.instanceMatrix.needsUpdate = true;
+    if (people && counts)
+      people.meshes.forEach((mesh, v) => {
+        mesh.count = counts[v];
+        mesh.visible = counts[v] > 0;
+        if (!counts[v]) return;
+        const buf = people.ring[v][slot];
+        buf.clearUpdateRanges();
+        buf.addUpdateRange(0, counts[v] * 16);
+        buf.needsUpdate = true;
+        mesh.instanceMatrix = buf;
+      });
+    if (this.pedMesh) this.pedMesh.instanceMatrix.needsUpdate = true;
   }
 
   /** Simple radius query for the minimap. */
@@ -703,12 +811,23 @@ export class TrafficSystem {
 
   dispose() {
     for (const a of this.agents) {
-      this.scene.remove(a.mesh.root);
-      a.mesh.dispose();
+      for (const m of a.lite ? [a.detail, a.lite] : [a.detail]) {
+        this.scene.remove(m.root);
+        m.dispose();
+      }
     }
     for (const c of this.controllers) for (const h of c.heads) this.scene.remove(h.mesh);
-    this.scene.remove(this.pedMesh);
-    this.pedMesh.dispose();
+    this.disposed = true;
+    if (this.pedMesh) {
+      this.scene.remove(this.pedMesh);
+      this.pedMesh.dispose();
+    }
+    // the character geometry and material are shared between games. dispose() frees the current instance
+    // buffer; the other two (a few KB each) go when the renderer is disposed.
+    for (const mesh of this.people?.meshes ?? []) {
+      this.scene.remove(mesh);
+      mesh.dispose();
+    }
   }
 }
 
@@ -726,5 +845,12 @@ class Pedestrian {
   dodge = 0;
   crossing = false;
   idle = 0;
+  /** On a footpath (as of the last frame), where standing still is allowed. */
+  onWalk = true;
+  /** Picks the character model and size. */
+  look = 0;
+  /** Walk cycle phase (radians) and amount (0 standing .. 1 walking). */
+  phase = 0;
+  amp = 0;
 }
 

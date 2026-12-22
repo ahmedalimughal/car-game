@@ -11,7 +11,8 @@
     "typecheck": "tsc -b --noEmit",
     "map:fetch": "node scripts/fetch-osm.mjs",
     "map:build": "node scripts/build-map.mjs",
-    "car:add": "node scripts/add-car.mjs"
+    "car:add": "node scripts/add-car.mjs",
+    "people:add": "node scripts/add-npcs.mjs"
   },
   "dependencies": {
     "react": "^18.3.1",

@@ -3,6 +3,7 @@ import type { SaveData } from '../game/state/save';
 import { formatPKR } from '../game/state/save';
 import { vehicleById } from '../game/vehicle/catalog';
 import { loadCarManifest, type CarModelEntry } from '../game/vehicle/carModels';
+import { loadPeopleManifest, type PeopleManifest } from '../game/world/people';
 import type { MapIndex } from '../game/world/MapData';
 import type { Screen } from '../App';
 import { Btn, Confirm, Legend, MenuList, useLayer } from './kit';
@@ -52,7 +53,7 @@ export function MainMenu({ save, canContinue, hasProgress, mapError, index, onCo
         <div className="menu-foot">
           <Legend items={[['↑↓', 'Select'], ['Enter', 'Confirm']]} />
           <div>
-            Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a>, ODbL. Vehicles, buildings and audio are procedurally generated originals.
+            Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a>, ODbL. Car and character models by their authors (see Credits); buildings and audio are procedurally generated.
           </div>
         </div>
       </div>
@@ -103,8 +104,10 @@ function Credits({ onClose }: { onClose(): void }) {
   useLayer({ modal: true, capture: true, onEsc: onClose, onKey: (e) => (e.key === 'Enter' ? (onClose(), true) : undefined) });
   // 3D car models and their authors (CC-BY and similar licences require this attribution)
   const [models, setModels] = useState<[string, CarModelEntry][]>([]);
+  const [people, setPeople] = useState<PeopleManifest | null>(null);
   useEffect(() => {
     loadCarManifest().then((m) => setModels(Object.entries(m).filter(([, e]) => e.file)));
+    loadPeopleManifest().then(setPeople);
   }, []);
   return (
     <div className="modal-wrap" onClick={onClose}>
@@ -121,6 +124,26 @@ function Credits({ onClose }: { onClose(): void }) {
               <span>{[e.credit ?? 'Author not recorded', e.licence].filter(Boolean).join(' · ')}</span>
             </div>
           ))}
+          <div>
+            <span>People</span>
+            <span>
+              {people?.file ? (
+                <>
+                  {people.source ? (
+                    <a href={people.source} target="_blank" rel="noreferrer">
+                      {people.title ?? 'Character models'}
+                    </a>
+                  ) : (
+                    people.title ?? 'Character models'
+                  )}
+                  {' by ' + (people.credit ?? 'author not recorded')}
+                  {people.licence ? ` · ${people.licence} (re-posed and reduced)` : ''}
+                </>
+              ) : (
+                'Procedural'
+              )}
+            </span>
+          </div>
           <div><span>Audio</span><span>Synthesised in real time (Web Audio)</span></div>
           <div><span>Fonts</span><span>System fonts (Bahnschrift / Segoe UI)</span></div>
         </div>

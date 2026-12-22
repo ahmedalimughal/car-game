@@ -109,7 +109,8 @@ class Painter {
       this.tint(x - 18, y - 9, w + 36, 2, 'rgba(0,0,0,0.25)');
     }
     this.rect(x - 6, y - 6, w + 12, hh + 12, { col: o.frame, wall: 0, rough: 0.45, metal: 0.5, h: 0.72 });
-    this.rect(x, y, w, hh, { col: this.glassGrad(x, y, hh, o.glassTop ?? '#566f7c', o.glassBottom ?? '#22313b'), wall: 0, rough: 0.05, metal: 0.15, h: 0.3, em });
+    // tinted glass: dusty grey-green, as on most Karachi buildings (not the blue of a glass tower)
+    this.rect(x, y, w, hh, { col: this.glassGrad(x, y, hh, o.glassTop ?? '#5f6b66', o.glassBottom ?? '#1f2724'), wall: 0, rough: 0.05, metal: 0.15, h: 0.3, em });
     if (o.mullion !== false) {
       this.rect(x + w / 2 - 2.5, y, 5, hh, { col: o.frame, wall: 0, rough: 0.45, metal: 0.5, h: 0.65 });
       this.rect(x, y + hh * 0.3, w, 4, { col: o.frame, wall: 0, rough: 0.45, metal: 0.5, h: 0.65 });
@@ -143,6 +144,33 @@ class Painter {
     this.rect(0, y, S, hh, { col: '#e9e7e2', wall: 1, rough: 0.9, metal: 0, h: 0.82 });
     this.tint(0, y + hh, S, 4, 'rgba(0,0,0,0.12)');
   }
+  /** breeze-block screen ("jaali"): a grid of small openings with dark shadow behind */
+  jaali(x: number, y: number, w: number, hh: number) {
+    this.rect(x - 4, y - 4, w + 8, hh + 8, { col: '#ecebe6', wall: 1, rough: 0.9, metal: 0, h: 0.85 });
+    const cell = 16;
+    for (let cy = y; cy + cell <= y + hh; cy += cell)
+      for (let cx = x; cx + cell <= x + w; cx += cell) {
+        this.rect(cx + 3, cy + 3, cell - 6, cell - 6, { col: '#2a2724', wall: 0, rough: 0.95, metal: 0, h: 0.25 });
+      }
+  }
+  /** washing hung over a balcony railing: a few coloured cloths */
+  laundry(x: number, y: number, w: number) {
+    const cols = ['#c0392b', '#2e86c1', '#f4d03f', '#ecf0f1', '#8e44ad', '#16a085', '#e67e22', '#d5d8dc'];
+    let cx = x + 6;
+    while (cx < x + w - 30) {
+      const cw = 18 + this.rng() * 26, ch = 26 + this.rng() * 34;
+      if (this.rng() < 0.75) {
+        this.rect(cx, y, cw, ch, { col: cols[Math.floor(this.rng() * cols.length)], wall: 0, rough: 0.95, metal: 0, h: 0.95 });
+        this.tint(cx, y + ch - 6, cw, 6, 'rgba(0,0,0,0.18)');
+      }
+      cx += cw + 4 + this.rng() * 14;
+    }
+  }
+  /** square wall tiles (commercial cladding) */
+  tiles(x: number, y: number, w: number, hh: number, size: number) {
+    for (let ty = y; ty < y + hh; ty += size) this.rect(x, ty, w, 2, { col: 'rgba(0,0,0,0.13)', wall: 1, rough: 0.7, metal: 0, h: 0.42 });
+    for (let tx = x; tx < x + w; tx += size) this.rect(tx, y, 2, hh, { col: 'rgba(0,0,0,0.13)', wall: 1, rough: 0.7, metal: 0, h: 0.42 });
+  }
 }
 
 function heightToNormal(src: HTMLCanvasElement, strength: number) {
@@ -170,7 +198,7 @@ function heightToNormal(src: HTMLCanvasElement, strength: number) {
 
 function draw(kind: FacadeKind, variant: number, p: Painter): number {
   if (kind === 'house') {
-    p.plaster(variant ? '#f1ede4' : '#f5f4f0');
+    p.plaster(['#f5f4f0', '#f1ede4', '#f3efe6'][variant]);
     for (let j = 0; j < 2; j++) {
       const y0 = j * 256;
       if (variant === 1)
@@ -178,9 +206,13 @@ function draw(kind: FacadeKind, variant: number, p: Painter): number {
       for (let i = 0; i < 2; i++) {
         const bx = i * 256;
         if (variant === 0) p.window(bx + 66, y0 + 76, 124, 108, { frame: '#4b5055', grille: true, chajja: true });
-        else {
-          p.window(bx + 50, y0 + 50, 58, 146, { frame: '#5b4130', mullion: false, glassTop: '#4d5f68', glassBottom: '#1c262d' });
-          p.window(bx + 148, y0 + 50, 58, 146, { frame: '#5b4130', mullion: false, glassTop: '#4d5f68', glassBottom: '#1c262d' });
+        else if (variant === 1) {
+          p.window(bx + 50, y0 + 50, 58, 146, { frame: '#5b4130', mullion: false, glassTop: '#5a5f58', glassBottom: '#1e2320' });
+          p.window(bx + 148, y0 + 50, 58, 146, { frame: '#5b4130', mullion: false, glassTop: '#5a5f58', glassBottom: '#1e2320' });
+        } else {
+          // older bungalow: green-painted grilles and a breeze-block screen beside each window
+          p.window(bx + 38, y0 + 78, 112, 100, { frame: '#2f5d46', grille: true, chajja: true, glassTop: '#5d6660', glassBottom: '#202824' });
+          p.jaali(bx + 176, y0 + 64, 48, 128);
         }
       }
       p.floorBand(y0 + 246);
@@ -188,7 +220,7 @@ function draw(kind: FacadeKind, variant: number, p: Painter): number {
     return 2;
   }
   if (kind === 'apartment') {
-    p.plaster(variant ? '#efece6' : '#f2efe8');
+    p.plaster(['#f2efe8', '#efece6', '#ece8df'][variant]);
     for (let j = 0; j < 2; j++) {
       const y0 = j * 256;
       for (let i = 0; i < 2; i++) {
@@ -197,11 +229,21 @@ function draw(kind: FacadeKind, variant: number, p: Painter): number {
           // recessed balcony with a glazed door, railing and a hanging AC unit
           p.rect(bx + 18, y0 + 30, 220, 216, { col: '#b9b4aa', wall: 1, rough: 0.95, metal: 0, h: 0.12 });
           p.tint(bx + 18, y0 + 30, 220, 30, 'rgba(0,0,0,0.22)');
-          p.window(bx + 64, y0 + 74, 128, 160, { frame: '#3f4347', sill: false, glassTop: '#53697a', glassBottom: '#1b2730' });
+          p.window(bx + 64, y0 + 74, 128, 160, { frame: '#3f4347', sill: false, glassTop: '#5b6662', glassBottom: '#1d2522' });
           p.rect(bx + 8, y0 + 234, 240, 14, { col: '#f4f3ef', wall: 1, rough: 0.9, metal: 0, h: 1 });
           p.rect(bx + 12, y0 + 170, 232, 6, { col: '#2a2c2f', wall: 0, rough: 0.4, metal: 0.7, h: 0.98 });
           for (let x = bx + 16; x < bx + 244; x += 11) p.rect(x, y0 + 176, 3, 58, { col: '#2a2c2f', wall: 0, rough: 0.4, metal: 0.7, h: 0.96 });
           if (i === 1) p.acUnit(bx + 184, y0 + 96);
+        } else if (variant === 2) {
+          // older block: open balcony with a solid parapet, washing on the line, AC units everywhere
+          p.rect(bx + 14, y0 + 26, 228, 220, { col: '#a9a398', wall: 1, rough: 0.95, metal: 0, h: 0.12 });
+          p.tint(bx + 14, y0 + 26, 228, 26, 'rgba(0,0,0,0.25)');
+          p.window(bx + 40, y0 + 62, 90, 120, { frame: '#5b4130', sill: false, mullion: false, grille: true, glassTop: '#5a5f58', glassBottom: '#1e2320' });
+          p.rect(bx + 150, y0 + 62, 64, 150, { col: '#6b4a32', wall: 0, rough: 0.8, metal: 0, h: 0.3 }); // wooden balcony door
+          p.rect(bx + 6, y0 + 186, 244, 60, { col: '#f1efe9', wall: 1, rough: 0.92, metal: 0, h: 1 }); // parapet
+          p.tint(bx + 6, y0 + 186, 244, 4, 'rgba(255,255,255,0.4)');
+          p.laundry(bx + 12, y0 + 160, 232);
+          if ((i + j) % 2 === 1) p.acUnit(bx + 186, y0 + 110);
         } else {
           p.window(bx + 52, y0 + 80, 152, 104, { frame: '#5a5f63', grille: i === 0, chajja: true });
           if ((i + j) % 2 === 0) p.acUnit(bx + 196, y0 + 120);
@@ -229,13 +271,29 @@ function draw(kind: FacadeKind, variant: number, p: Painter): number {
     }
     return 4;
   }
+  if (variant === 2) {
+    // Karachi plaza: tiled cladding, punched windows with grilles, an AC unit per office
+    p.plaster('#eeece6');
+    p.tiles(0, 0, S, S, 32);
+    for (let j = 0; j < 2; j++) {
+      const y0 = j * 256;
+      for (let i = 0; i < 4; i++) {
+        const x = i * 128;
+        p.window(x + 22, y0 + 62, 84, 118, { frame: '#3c3f42', grille: (i + j) % 2 === 0, chajja: true, glassTop: '#5d6965', glassBottom: '#1d2522' });
+        if ((i + j) % 3 === 1) p.acUnit(x + 34, y0 + 196);
+      }
+      p.floorBand(y0 + 240, 16);
+    }
+    p.drainPipe(254);
+    return 4;
+  }
   // concrete frame with ribbon windows
   p.plaster('#f0eeea');
   for (let j = 0; j < 2; j++) {
     const y0 = j * 256;
     for (let i = 0; i < 4; i++) {
       const x = i * 128;
-      p.rect(x, y0 + 58, 128, 140, { col: p.glassGrad(x, y0 + 58, 140, '#6c8592', '#25343d'), wall: 0, rough: 0.04, metal: 0.4, h: 0.3, em: p.windowLight() });
+      p.rect(x, y0 + 58, 128, 140, { col: p.glassGrad(x, y0 + 58, 140, '#6f7c78', '#232b28'), wall: 0, rough: 0.04, metal: 0.4, h: 0.3, em: p.windowLight() });
       p.rect(x + 62, y0 + 58, 4, 140, { col: '#4a4f54', wall: 0, rough: 0.4, metal: 0.7, h: 0.6 });
     }
     p.tint(0, y0 + 58, S, 10, 'rgba(0,0,0,0.3)');
@@ -302,37 +360,3 @@ export function groundDetailTexture() {
   return t;
 }
 
-/** Light-neutral asphalt aggregate with cracks; the road material colour sets the darkness. */
-export function asphaltDetailTexture() {
-  const cv = document.createElement('canvas');
-  cv.width = cv.height = 512;
-  const g = cv.getContext('2d')!;
-  g.fillStyle = '#d2d2d2';
-  g.fillRect(0, 0, 512, 512);
-  let s = 777;
-  const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
-  for (let i = 0; i < 40000; i++) {
-    const v = Math.round(120 + rnd() * 135);
-    g.fillStyle = `rgba(${v},${v},${v + 3},0.6)`;
-    g.fillRect(rnd() * 512, rnd() * 512, 1 + rnd() * 1.6, 1 + rnd() * 1.6);
-  }
-  g.strokeStyle = 'rgba(40,40,40,0.55)';
-  g.lineWidth = 1.2;
-  for (let c = 0; c < 7; c++) {
-    let x = rnd() * 512, y = rnd() * 512, a = rnd() * Math.PI * 2;
-    g.beginPath();
-    g.moveTo(x, y);
-    for (let k = 0; k < 18; k++) {
-      a += (rnd() - 0.5) * 1.1;
-      x += Math.cos(a) * 9;
-      y += Math.sin(a) * 9;
-      g.lineTo(x, y);
-    }
-    g.stroke();
-  }
-  const t = new THREE.CanvasTexture(cv);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.anisotropy = 8;
-  return t;
-}

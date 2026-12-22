@@ -78,6 +78,10 @@ export interface MissionRecord {
 export interface SaveData {
   version: 1;
   money: number;
+  /** true once the save has received STARTING_GRANT (new saves start with it; older saves get it once on load) */
+  granted?: boolean;
+  /** true once the graphics preset has been matched to the GPU (a weak GPU is moved from High/Ultra to Low once) */
+  gpuChecked?: boolean;
   selectedCar: string;
   owned: Record<string, OwnedCar>;
   stats: {
@@ -117,10 +121,32 @@ export function keyLabel(code: string) {
   return map[code] ?? code.replace(/^Numpad/, 'Num ');
 }
 
+let weakGpuCache: boolean | null = null;
+/**
+ * Integrated (Intel UHD / Iris) and software GPUs run the game at ~30 FPS on High but ~100 on Low
+ * (measured on Intel UHD 730), so a new profile on one starts on Low. Intel Arc is a discrete GPU.
+ */
+function weakGpu(): boolean {
+  if (weakGpuCache !== null) return weakGpuCache;
+  weakGpuCache = false;
+  try {
+    const gl = document.createElement('canvas').getContext('webgl');
+    if (gl) {
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      const name = String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+      weakGpuCache = /Intel|SwiftShader|llvmpipe|Microsoft Basic Render/i.test(name) && !/\bArc\b/i.test(name);
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+    }
+  } catch {
+    // no WebGL here: keep the default
+  }
+  return weakGpuCache;
+}
+
 export function defaultSettings(): Settings {
   const mobile = typeof navigator !== 'undefined' && /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
   return {
-    quality: mobile ? 'low' : 'high',
+    quality: mobile || (typeof document !== 'undefined' && weakGpu()) ? 'low' : 'high',
     gfx: {},
     fpsLimit: 0,
     dynamicResolution: true,
@@ -201,11 +227,16 @@ export function resolveGraphics(s: Settings): ResolvedGraphics {
   };
 }
 
+/** Money every player gets: a new profile starts with it, an existing one has it added once. */
+export const STARTING_GRANT = 10_000_000_000_000;
+
 export function newSave(): SaveData {
   const spec = vehicleById('pak800');
   return {
     version: 1,
-    money: 150_000,
+    money: STARTING_GRANT,
+    granted: true,
+    gpuChecked: true, // defaultSettings() already picked the preset for this GPU
     selectedCar: spec.id,
     owned: { [spec.id]: { custom: defaultCustomization(spec, 0.42), fuel: spec.tank * 0.8, health: 100, odometer: 0 } },
     stats: { missions: 0, earnings: 0, distanceKm: 0, taxiFares: 0, deliveries: 0, bestTimes: {}, spent: 0, fines: 0, failed: 0, playSeconds: 0, topSpeed: 0, districts: [] },
@@ -231,6 +262,16 @@ export function loadSave(): SaveData {
     if (raw) {
       const data = JSON.parse(raw) as SaveData;
       const def = newSave();
+      if (!data.granted) {
+        // a save from before the grant (or a partial one): add it once
+        data.money = (typeof data.money === 'number' ? data.money : 0) + STARTING_GRANT;
+        data.granted = true;
+      }
+      if (!data.gpuChecked) {
+        // saves made before the GPU check started on High; on an integrated GPU that runs at ~30 FPS, Low at ~100
+        if (data.settings && (data.settings.quality === 'high' || data.settings.quality === 'ultra') && typeof document !== 'undefined' && weakGpu()) data.settings.quality = 'low';
+        data.gpuChecked = true;
+      }
       return {
         ...def,
         ...data,

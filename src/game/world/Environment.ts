@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import type { World } from './World';
+import { SHADOW_ONLY_LAYER } from '../vehicle/VehicleModel';
 
 export type Weather = 'sunny' | 'cloudy' | 'fog' | 'rain' | 'dust';
 export const WEATHER_LABEL: Record<Weather, string> = {
@@ -78,6 +79,8 @@ export class Environment {
     this.sun.shadow.mapSize.set(sm, sm);
     const ext = [50, 60, 80, 110][quality];
     Object.assign(this.sun.shadow.camera, { left: -ext, right: ext, top: ext, bottom: -ext, near: 1, far: 600 });
+    // also draw shadow-only proxies (the player car's light shadow caster) into the shadow map
+    this.sun.shadow.camera.layers.enable(SHADOW_ONLY_LAYER);
     this.sun.shadow.bias = -0.0004;
     this.sun.shadow.normalBias = 0.04;
     scene.add(this.sun, this.sun.target);

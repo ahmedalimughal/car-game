@@ -50,24 +50,45 @@ npm run build        # production build (tsc + vite)
   asphalt, worn road, footpath pavers, concrete, sandy ground, grass, plaster. **Abhi game mein lagaye nahi gaye** (neeche dekhein).
 - Capture tool (test ke liye) screenshots leta hai: car close-ups, chase view, street, pedestrian.
 
+### Roads aur buildings (22 Dec 2026) — ho gaya
+- **Footpath + curb** (`src/game/world/streets.ts`, naya file; `ChunkBuilder.ts`): har sadak ke dono taraf 20 cm oonchi footpath (main road 3.2 m, baqi 2.0–2.6 m), sadak ki taraf kerb. Main roads (t ≤ 3) par kerb peela-kaala painted.
+- **Junctions**: gol discs ki jagah sadkon ke hisaab se asphalt ki shakal, kone gol (main road 5 m, baqi 3 m radius), konon par bhi footpath/kerb.
+- **Physics**: `World.footpathAt` / `groundHeight` — gaari footpath par chadhe to 0.2 m oopar; junction ke asphalt par nahi. Pedestrians aur bijli ke khambe footpath ki unchai par.
+- **Textures lag gaye**: asphalt (normal + roughness ke saath), footpath par concrete pavers, kerb par concrete (`World.ts` → `createMaterials`).
+- **Buildings**: har type ke 3 style (pehle 2): purana bungalow (hari grille + jaali), purana apartment (balcony par kapre, AC units), Karachi plaza (tiles, grille). Neela glass hata kar grey-hara tinted glass. Glass curtain wall ab sirf 40 m+ towers par.
+- Dukaan ke board ka ulta (mirror) text theek kiya.
+- FPS (Intel UHD 730): Low ~105–110, High ~36 (traffic rok kar) — pehle jaisa.
+- Baqi: corner kerbs physics mein flat hain; roundabout ke andar ke islands abhi bhi ret (sand) hain; median curb nahi bana.
+
+### Pedestrians — asli 3D log (22 Dec 2026) — ho gaya
+- Model pack: "20 NPC Characters Pack - Lowpoly" (Sketchfab, author ANTISEMITIC, **CC-BY-4.0** → Credits mein naam aur link zaroori, laga diya). Original file: `C:\Users\Ahmed Ali\Downloads\glb\20_npc_characters_pack_-_lowpoly.glb`.
+- Pack mein skeleton/animation nahi hai, sab T-pose mein. Naya script `scripts/add-npcs.mjs` (`npm run people:add -- <pack.glb> --tris=3500`):
+  bazu neeche kar deta hai (kandhe par ghuma kar), har character ~3.5k triangles, sab textures ka ek WebP atlas, `_LIMB` attribute (bazu/taang weight, kandha/hip height).
+  Output: `public/models/people/people.glb` (1.65 MB) + `people.json` (credit/licence/source).
+- Game: `src/game/world/people.ts` (loader + walk shader), `TrafficSystem.ts` (har character ka ek InstancedMesh). Chalne ka animation vertex shader mein: taangein hip par, bazu kandhe par ulti taraf jhoolte hain; walk phase instance matrix ki khaali neeche wali row mein jata hai. Shadow ke liye alag depth material.
+- Pedestrians ab sirf footpath wali sadkon par spawn hote hain, footpath ke beech chalte hain, aur sirf footpath par rukte hain (junction ke beech khade nahi hote).
+- Model load na ho to purana capsule figure fallback.
+- FPS (Intel UHD 730, frame rok kar naapa): Low par log ~0.6–1.7 ms/frame lete hain (~120 → ~105 FPS); High par farq noise ke andar.
+- Baqi: kapre Western hain (pack mein American police, "Los Santos" shirt waghera); Karachi ke liye shalwar kameez/dupatta wale models baad mein add karne hain. Chehre 256 px atlas mein thore dhundle.
+
 ### Audit mein mili problems (abhi fix karni hain)
-1. **Bara safed/grey mesh**: footpath har road segment ke neeche ek bara flat slab hai (`src/game/world/ChunkBuilder.ts`, "sidewalk" wala hissa, `r.w / 2 + 2.3`). Curb nahi, aur jahan segments overlap karte hain wahan bari pale shapes banti hain. Junctions sirf gol discs hain.
-2. **Pedestrians capsules hain** (`src/game/world/props.ts` → `pedestrianGeom`, `TrafficSystem.updatePedestrians`). Bike/rickshaw riders bhi capsules (`VehicleModel.ts` → `riderGeom`).
+1. ~~**Bara safed/grey mesh** / junction discs~~ — theek ho gaya (upar dekhein).
+2. ~~**Pedestrians capsules hain**~~ — asli 3D log lag gaye (upar dekhein). Bike/rickshaw riders abhi bhi capsules (`VehicleModel.ts` → `riderGeom`).
 3. **Daylight overexposed / hazy**: `Environment.ts` (fog, lights) aur `PostFX.ts` (exposure, grade) check karne hain.
 4. **Camera wide-angle**: chase FOV 62–76° aur car ke bohat qareeb (`src/game/camera/CameraRig.ts` line ~97 aur ~115). Target: ~55° FOV, distance car ki length ke hisaab se.
-5. Buildings ek jaisi blue windows wali boxes (`src/game/render/facades.ts`, `shaderMods.ts` → `facadeMod`).
+5. ~~Buildings ek jaisi blue windows wali boxes~~ — 9 facade styles, tinted glass (upar dekhein). Shakal abhi bhi seedhe dabbe hain (balconies/setbacks geometry mein nahi).
 6. Traffic: har gaari ~15 alag meshes → zyada draw calls.
 
 ## Baqi kaam (TODO), isi tarteeb se
 
 1. **Gaariyon ke 3D models (abhi chal raha hai)**: har car ke liye asli model download karke `npm run car:add -- <id> <file>` chalana (README → "Real 3D car models"). Model loader, optimiser script aur asli naam ho chuke hain. **12 cars ke models shamil hain** (Cheetah GT aur Indus Hyper ab bhi procedural). Baqi masle: Yaris ka model hatchback hai aur uske pahiye adhoore hain (behtar Yaris ATIV/Vios sedan model chahiye); Cultus aur Alto ka paint texture mein hai is liye garage colour nahi lagta (Cultus ki lights bhi control nahi hoti); Civic left-hand-drive model hai; Corolla aur Tucson ke licence non-commercial hain; Mehran, Sportage, Hilux, Fortuner ki traffic copies ~100–130k triangles hain (asli GPU par FPS check karna hai). Phir bus, truck, rickshaw, qingqi, bike ko bhi naye style mein banana (abhi purane box models hain).
-2. **Footpath + curb + junctions** (`ChunkBuilder.ts`):
+2. ~~**Footpath + curb + junctions**~~ — ho gaya, sirf median curb baqi (`ChunkBuilder.ts`):
    - Road edge par 15 cm uncha curb, phir paver footpath strip (poori slab nahi).
    - Junction corners par curved curb, junction ka asphalt polygon (discs ki jagah).
    - One-way dual carriageway par andar ki taraf median curb.
    - Physics: `World.groundHeight` mein footpath ki height, taake gaari footpath mein na dhanse; pedestrians ki height footpath ke barabar.
-3. **Textures lagana**: `public/textures/*` ko road/footpath/curb/ground/grass materials mein lagana (`World.ts` → `createMaterials`, `shaderMods.ts` → `roadMod`/`groundMod`), normal + roughness maps ke saath. Loading ke liye `TextureLoader`.
-4. **Insaan (pedestrians)**: proper body (sar, chehra, torso, bazu, haath, taangein, joote), kapre: shalwar kameez, shirt + jeans, office, aurat with dupatta, topi. Skeleton animation (idle, walk, run, wait) vertex shader mein, ek InstancedMesh per variant (performance). Feet sliding nahi honi chahiye (stride length ke hisaab se phase).
+3. ~~**Textures lagana**~~ — road/footpath/kerb par lag gaye; ground aur grass abhi baqi: `public/textures/*` ko road/footpath/curb/ground/grass materials mein lagana (`World.ts` → `createMaterials`, `shaderMods.ts` → `roadMod`/`groundMod`), normal + roughness maps ke saath. Loading ke liye `TextureLoader`.
+4. **Insaan (pedestrians)** — zyada-tar ho gaya (3D models + walk animation). Baqi: Pakistani kapron wale models. Purana plan: proper body (sar, chehra, torso, bazu, haath, taangein, joote), kapre: shalwar kameez, shirt + jeans, office, aurat with dupatta, topi. Skeleton animation (idle, walk, run, wait) vertex shader mein, ek InstancedMesh per variant (performance). Feet sliding nahi honi chahiye (stride length ke hisaab se phase).
 5. **Lighting/exposure**: tone mapping exposure, fog density, sun/ambient balance; post-processing band karke bhi scene acha lagna chahiye.
 6. **Camera**: FOV ~55°, distance ≈ 2.2 + 0.75 × car length, height ≈ 0.55 × car height + 1.0, smooth speed FOV.
 7. **Street detail (vertical slice, Clifton)**: bijli ke khambe + taar, parked bikes/cars, dustbins, barriers, benches, signboards, chai stalls — sirf footpath/road edge par.

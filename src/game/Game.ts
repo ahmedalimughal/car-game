@@ -6,6 +6,7 @@ import { TrafficSystem } from './traffic/TrafficSystem';
 import { PlayerVehicle } from './vehicle/PlayerVehicle';
 import { vehicleById, VEHICLES, type BodyType } from './vehicle/catalog';
 import { preloadCarModels } from './vehicle/carModels';
+import { loadPeopleModels } from './world/people';
 import { CameraRig, CAMERA_LABEL, type CameraMode } from './camera/CameraRig';
 import { Input } from './input/Input';
 import { AudioEngine } from './audio/AudioEngine';
@@ -210,7 +211,7 @@ export class Game {
     const r = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false });
     r.setPixelRatio(this.basePixelRatio());
     r.shadowMap.enabled = g.shadowMapSize > 0;
-    r.shadowMap.type = q >= 2 ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    r.shadowMap.type = THREE.PCFShadowMap; // PCFSoftShadowMap was removed in three r18x (it fell back to this anyway)
     r.toneMapping = THREE.ACESFilmicToneMapping;
     r.toneMappingExposure = 0.55;
     r.outputColorSpace = THREE.SRGBColorSpace;
@@ -248,6 +249,8 @@ export class Game {
     await preloadCarModels(VEHICLES.filter((v) => v.body !== 'sports').map((v) => v.id), 'traffic', (done, total) => {
       if (total > 0) this.store.set({ loadingText: `Loading car models  ${done}/${total}` });
     });
+    this.store.set({ loadingText: 'Loading people' });
+    await loadPeopleModels();
     if (this.disposed) return;
     this.store.set({ loadingText: 'Starting engines', loadProgress: 0.88 });
     await nextFrame();

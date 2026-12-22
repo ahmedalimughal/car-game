@@ -185,6 +185,27 @@ export function facadeMod(mat: THREE.MeshStandardMaterial, key: string, uniforms
   mat.customProgramCacheKey = () => 'kd-facade-' + key;
 }
 
+/**
+ * Kerbs along main roads, painted in alternating black and yellow 1 m blocks (uv.x runs along the kerb in
+ * metres), faded and dusty.
+ */
+export function kerbPaintMod(mat: THREE.MeshStandardMaterial) {
+  mat.onBeforeCompile = (shader) => {
+    worldPos(shader);
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <color_fragment>',
+      /* glsl */ `#include <color_fragment>
+#ifdef USE_MAP
+  float kdBlock = step(0.5, fract(vMapUv.x * 0.5));
+  vec3 kdPaint = mix(vec3(0.86, 0.66, 0.1), vec3(0.06), kdBlock);
+  float kdWorn = smoothstep(0.35, 0.75, kdFbm(vKdWorld.xz * 0.6));
+  diffuseColor.rgb = mix(diffuseColor.rgb * kdPaint * 1.6, diffuseColor.rgb, kdWorn * 0.45);
+#endif`,
+    );
+  };
+  mat.customProgramCacheKey = () => 'kd-kerb-paint';
+}
+
 /** Flat-colour surfaces (roofs, pavements): gentle world-space dirt so they are never uniform. */
 export function dirtMod(mat: THREE.MeshStandardMaterial, key: string, scale = 0.05, amount = 0.3) {
   mat.onBeforeCompile = (shader) => {

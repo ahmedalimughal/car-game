@@ -78,6 +78,20 @@ If something is missed, edit the car's entry in `models.json`:
 
 **Licences:** most bundled models are CC-BY-4.0. The Toyota Corolla (CC-BY-NC-4.0) and Hyundai Tucson (CC-BY-NC-SA-4.0) are non-commercial only: replace them before any commercial release. Car names and badges belong to their manufacturers; this is an unofficial fan project.
 
+### Pedestrian models
+
+```bash
+npm run people:add -- "C:/Downloads/characters.glb" [--tris=3500] [--tile=256]
+```
+
+This turns a pack of static T-pose characters (no skeleton needed) into `public/models/people/people.glb` and `people.json`. The script:
+- swings the arms down to the sides,
+- marks arms and legs for the walk shader,
+- reduces each character to about `--tris` triangles,
+- packs all textures into one atlas.
+
+Credit, licence and source are read from Sketchfab files and shown in Credits. The current pack is "20 NPC Characters Pack - Lowpoly" (CC-BY-4.0). If `people.glb` is missing, pedestrians fall back to simple built-in figures.
+
 ## Playable region (vertical slice)
 
 **DHA Phases 1–8, Clifton, Sea View and Do Darya.** This is real OSM geometry for about 9 × 8 km of the city:
@@ -192,7 +206,7 @@ Every driving key in the table can be **remapped** in Settings → Controls. The
 - **Driving behaviour:** lane changes and overtaking, indicators before turns, headlights at night.
 - **Horns:** AI vehicles honk impatiently. Buses use a melodic pressure horn.
 - **Collisions:** AI vehicles get stunned when hit.
-- **Pedestrians:** they walk the pavements and step away from the player's car.
+- **Pedestrians:** 20 textured 3D characters with a walk cycle (arms and legs swing in the vertex shader). They walk the footpaths, cross at junctions, stop only on the footpath and step away from the player's car.
 - **Rules enforcement:** running a red light issues an Rs 500 e-Challan.
 
 ### Phase 5 – Environment and audio
@@ -238,7 +252,7 @@ Every driving key in the table can be **remapped** in Settings → Controls. The
   - A* routing that respects one-way streets.
   - Turn-by-turn directions with a glowing left-lane route ribbon.
   - Automatic recalculation when you go off route.
-- **Economy and saving:** you start with Rs 150,000 in-game cash. The game autosaves to `localStorage` every 20 s and on exit. There are no real-money purchases.
+- **Economy and saving:** every player gets Rs 10,000,000,000,000 in-game cash (`STARTING_GRANT` in `src/game/state/save.ts`): a new profile starts with it and an older save has it added once. The game autosaves to `localStorage` every 20 s and on exit. There are no real-money purchases.
 - **Settings:** see Phase 7 for the full list.
 
 ### Phase 7 – UI/UX overhaul (cinematic open-world HUD)

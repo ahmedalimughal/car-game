@@ -1,0 +1,109 @@
+{
+  "file": "people.glb",
+  "credit": "ANTISEMITIC",
+  "licence": "CC-BY-4.0",
+  "source": "https://sketchfab.com/3d-models/20-npc-characters-pack-lowpoly-be953ba983844586895ef8caf303e3f4",
+  "title": "20 NPC Characters Pack - Lowpoly",
+  "characters": [
+    {
+      "name": "npc01",
+      "height": 1.8,
+      "tris": 3499
+    },
+    {
+      "name": "npc02",
+      "height": 1.815,
+      "tris": 3500
+    },
+    {
+      "name": "npc03",
+      "height": 1.798,
+      "tris": 3500
+    },
+    {
+      "name": "npc04",
+      "height": 1.82,
+      "tris": 3499
+    },
+    {
+      "name": "npc05",
+      "height": 1.751,
+      "tris": 3499
+    },
+    {
+      "name": "npc06",
+      "height": 1.7,
+      "tris": 3499
+    },
+    {
+      "name": "npc07",
+      "height": 1.717,
+      "tris": 3499
+    },
+    {
+      "name": "npc08",
+      "height": 1.71,
+      "tris": 3499
+    },
+    {
+      "name": "npc09",
+      "height": 1.796,
+      "tris": 4076
+    },
+    {
+      "name": "npc10",
+      "height": 1.796,
+      "tris": 4385
+    },
+    {
+      "name": "npc11",
+      "height": 1.796,
+      "tris": 4017
+    },
+    {
+      "name": "npc12",
+      "height": 1.796,
+      "tris": 6696
+    },
+    {
+      "name": "npc13",
+      "height": 1.796,
+      "tris": 4801
+    },
+    {
+      "name": "npc14",
+      "height": 1.796,
+      "tris": 5234
+    },
+    {
+      "name": "npc15",
+      "height": 1.795,
+      "tris": 3498
+    },
+    {
+      "name": "npc16",
+      "height": 1.797,
+      "tris": 3500
+    },
+    {
+      "name": "npc17",
+      "height": 1.796,
+      "tris": 3497
+    },
+    {
+      "name": "npc18",
+      "height": 1.796,
+      "tris": 3490
+    },
+    {
+      "name": "npc19",
+      "height": 1.797,
+      "tris": 3500
+    },
+    {
+      "name": "npc20",
+      "height": 1.697,
+      "tris": 3498
+    }
+  ]
+}

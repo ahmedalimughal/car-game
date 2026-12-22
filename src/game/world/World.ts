@@ -3,11 +3,13 @@ import { loadChunk, type ChunkData, type MapIndex, type Poi } from './MapData';
 import { RoadNetwork } from './RoadNetwork';
 import { CollisionWorld } from './Collision';
 import { buildChunk, terrainHeightFromSd, type BuiltChunk, type Bump, type RoadGeo, type WorldMaterials } from './ChunkBuilder';
-import { asphaltDetailTexture, facadeSet, groundDetailTexture, type FacadeKind } from '../render/facades';
-import { dirtMod, facadeMod, groundMod, roadMod, type FacadeUniforms, type RoadUniforms } from '../render/shaderMods';
+import { facadeSet, groundDetailTexture, type FacadeKind } from '../render/facades';
+import { dirtMod, facadeMod, groundMod, kerbPaintMod, roadMod, type FacadeUniforms, type RoadUniforms } from '../render/shaderMods';
+import { WALK_TOP, footpathGaps, footpathWidth, hasFootpath, junctionAt, pointInFlatPoly } from './streets';
 
-const ROAD_COLOR = '#5e5b57';
-const SIDEWALK_COLOR = '#7a756c';
+// tints over the photo textures
+const ROAD_COLOR = '#bdb3a6'; // warm, dusty grey
+const SIDEWALK_COLOR = '#c3c6c8'; // takes the red out of the pavers
 
 const SHOP_NAMES = [
   'Bismillah General Store', 'Madina Hotel & Tikka', 'Al-Noor Mobile Centre', 'Zam Zam Bakers', 'Pak Medical Store',
@@ -195,9 +197,21 @@ export class World {
   }
 
   private createMaterials(): WorldMaterials {
-    const asphalt = asphaltDetailTexture();
+    // CC0 photo textures (public/textures, see manifest.json); they stream in after the first frames
+    const loader = new THREE.TextureLoader();
+    const tex = (file: string, srgb = false) => {
+      const t = loader.load(import.meta.env.BASE_URL + 'textures/' + file);
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.anisotropy = this.quality >= 2 ? 8 : 4;
+      if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+      return t;
+    };
+    const asphalt = { map: tex('asphalt_02_diff.jpg', true), normalMap: tex('asphalt_02_nor.jpg'), roughnessMap: tex('asphalt_02_rough.jpg') };
     const mkRoad = (f: number, u: number) => {
-      const m = new THREE.MeshStandardMaterial({ map: asphalt, color: ROAD_COLOR, roughness: 0.9, metalness: 0.0, envMapIntensity: 0.4, polygonOffset: true, polygonOffsetFactor: f, polygonOffsetUnits: u });
+      const m = new THREE.MeshStandardMaterial({
+        ...asphalt, normalScale: new THREE.Vector2(0.9, 0.9), color: ROAD_COLOR, roughness: 1, metalness: 0.0, envMapIntensity: 0.4,
+        polygonOffset: true, polygonOffsetFactor: f, polygonOffsetUnits: u,
+      });
       roadMod(m, this.roadUniforms);
       return m;
     };
@@ -237,8 +251,16 @@ export class World {
     groundMod(terrain, 'terrain', 1);
     const area = new THREE.MeshStandardMaterial({ map: ground, vertexColors: true, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -0.3, polygonOffsetUnits: -0.5 });
     groundMod(area, 'area', 0.8);
-    const sidewalk = new THREE.MeshStandardMaterial({ color: SIDEWALK_COLOR, roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -0.5, polygonOffsetUnits: -1 });
+    const sidewalk = new THREE.MeshStandardMaterial({
+      map: tex('concrete_pavers_02_diff.jpg', true), normalMap: tex('concrete_pavers_02_nor.jpg'), roughnessMap: tex('concrete_pavers_02_rough.jpg'),
+      color: SIDEWALK_COLOR, roughness: 1,
+    });
     dirtMod(sidewalk, 'sidewalk', 0.08, 0.22);
+    const concrete = tex('rough_concrete_diff.jpg', true);
+    const curb = new THREE.MeshStandardMaterial({ map: concrete, color: '#c9c4bb', roughness: 0.9 });
+    dirtMod(curb, 'curb', 0.1, 0.25);
+    const curbPainted = new THREE.MeshStandardMaterial({ map: concrete, color: '#ffffff', roughness: 0.75 });
+    kerbPaintMod(curbPainted);
     const roof = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide });
     dirtMod(roof, 'roof', 0.15, 0.3);
     return {
@@ -246,10 +268,13 @@ export class World {
       road,
       junction,
       sidewalk,
+      curb,
+      curbPainted,
       marking: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -6 }),
       bridge: new THREE.MeshStandardMaterial({ color: '#b5b0a5', roughness: 0.9, side: THREE.DoubleSide }),
       area,
-      buildings: [facade('house', 0), facade('house', 1), facade('apartment', 0), facade('apartment', 1), facade('commercial', 0), facade('commercial', 1)],
+      // order matches ChunkBuilder: kind * 3 + variant (commercial 0 = glass, for towers only)
+      buildings: (['house', 'apartment', 'commercial'] as const).flatMap((k) => [facade(k, 0), facade(k, 1), facade(k, 2)]),
       roof,
       props: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 }),
       lamp: new THREE.MeshStandardMaterial({ color: '#fff4d6', emissive: '#ffd98a', emissiveIntensity: 0 }),
@@ -345,7 +370,44 @@ export class World {
     if (deck) return deck.y + 0.04;
     const t = this.terrainHeight(x, z);
     const onRoad = t > -0.05;
+    if (onRoad) {
+      const walk = this.footpathAt(x, z);
+      if (walk !== null) return walk;
+    }
     return Math.max(t, onRoad ? 0.04 : t) + this.bumpHeight(x, z);
+  }
+
+  /**
+   * Height of the footpath top at (x, z), or null when the point is not on one: beside a road that has
+   * a footpath, off every carriageway and junction, and not where the footpath stops for a junction.
+   * Matches what ChunkBuilder draws along straight stretches (corner kerbs are left flat).
+   */
+  footpathAt(x: number, z: number): number | null {
+    const net = this.network;
+    const hits = net.segmentsAt(x, z, 3.3);
+    if (!hits.length) return null;
+    let top: number | null = null;
+    for (const h of hits) {
+      const r = net.roads[h.road];
+      if (h.dist <= r.w / 2) return null; // on a carriageway
+      if (top !== null || !hasFootpath(r) || h.y > 0.6 || h.dist > r.w / 2 + footpathWidth(r)) continue;
+      // beyond the segment's ends the projection clamps; the next segment answers for those points
+      if (h.t <= 0 || h.t >= 1) continue;
+      const cum = this.roadGeo[h.road].cum;
+      const along = cum[h.seg] + h.t * (cum[h.seg + 1] - cum[h.seg]);
+      if (footpathGaps(net, h.road, cum, along, along).some(([g0, g1]) => along >= g0 && along <= g1)) continue;
+      top = h.y + WALK_TOP;
+    }
+    if (top === null) return null;
+    // junction asphalt reaching past a road's edge (rounded corners)
+    for (const h of hits) {
+      const r = net.roads[h.road];
+      for (const node of [r.p[h.seg], r.p[h.seg + 1]]) {
+        const J = net.degree[node] >= 3 ? junctionAt(net, node) : null;
+        if (J && pointInFlatPoly(x, z, J.outline)) return null;
+      }
+    }
+    return top;
   }
 
   /** Grip multiplier: asphalt vs sand / dirt, reduced when wet. */

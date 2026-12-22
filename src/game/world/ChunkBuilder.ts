@@ -8,6 +8,7 @@ import {
   speedBumpGeom, streetlightGeom, swordsMonument, treeGeoms, waterTankGeom,
 } from './props';
 import { signTexture } from '../vehicle/textures';
+import { WALK_TOP, footpathGaps, footpathWidth, hasFootpath, junctionAt, subtractGaps } from './streets';
 
 export interface RoadGeo {
   lx: Float32Array; // left edge x per point
@@ -31,6 +32,9 @@ export interface WorldMaterials {
   road: THREE.MeshStandardMaterial;
   junction: THREE.MeshStandardMaterial;
   sidewalk: THREE.MeshStandardMaterial;
+  /** kerb faces: plain concrete, and painted black/yellow along the main roads */
+  curb: THREE.MeshStandardMaterial;
+  curbPainted: THREE.MeshStandardMaterial;
   marking: THREE.MeshStandardMaterial;
   bridge: THREE.MeshStandardMaterial;
   area: THREE.MeshStandardMaterial;
@@ -176,7 +180,9 @@ export function buildChunk(data: ChunkData, key: string, ctx: BuildContext): Bui
   const signSpots: { x: number; z: number; ry: number; name: string; urdu: string }[] = [];
   {
     const road: number[] = [], roadUv: number[] = [];
-    const walk: number[] = [];
+    const walk: number[] = [], walkUv: number[] = [];
+    const curb: number[] = [], curbUv: number[] = [];
+    const curbP: number[] = [], curbPUv: number[] = [];
     const mark: number[] = [], markCol: number[] = [];
     const bridge: number[] = [];
     const junctions = new Set<number>();
@@ -184,6 +190,44 @@ export function buildChunk(data: ChunkData, key: string, ctx: BuildContext): Bui
     const quad = (arr: number[], ax: number, ay: number, az: number, bx: number, by: number, bz: number, cx: number, cy: number, cz: number, dx: number, dy: number, dz: number) => {
       // a-b on one side, c-d on the other: (a, b, c), (b, d, c) with upward normals for x/z layout
       arr.push(ax, ay, az, cx, cy, cz, bx, by, bz, bx, by, bz, cx, cy, cz, dx, dy, dz);
+    };
+    /**
+     * Quad a-b / c-d (12 numbers: a, b, c, d as xyz) facing (nx, ny, nz); uvs: 8 numbers in the same order.
+     * The winding is chosen from the facing, so callers need not care about point order.
+     */
+    const faceQuad = (pos: number[], uv: number[], P: number[], U: number[], nx: number, ny: number, nz: number) => {
+      const e1x = P[3] - P[0], e1y = P[4] - P[1], e1z = P[5] - P[2];
+      const e2x = P[6] - P[0], e2y = P[7] - P[1], e2z = P[8] - P[2];
+      const cx = e1y * e2z - e1z * e2y, cy = e1z * e2x - e1x * e2z, cz = e1x * e2y - e1y * e2x;
+      const order = cx * nx + cy * ny + cz * nz >= 0 ? [0, 1, 2, 1, 3, 2] : [0, 2, 1, 1, 2, 3];
+      for (const k of order) {
+        pos.push(P[k * 3], P[k * 3 + 1], P[k * 3 + 2]);
+        uv.push(U[k * 2], U[k * 2 + 1]);
+      }
+    };
+    /**
+     * A raised footpath along a line: kerb face towards the road, paved top, and a low outer face.
+     * inner/outer: flat x,z polylines (same length); ys: base height per point.
+     */
+    const footpath = (inner: number[], outer: number[], ys: number[], painted: boolean) => {
+      const cp = painted ? curbP : curb, cu = painted ? curbPUv : curbUv;
+      let along = 0;
+      for (let k = 0; k + 1 < ys.length; k++) {
+        const ix0 = inner[k * 2], iz0 = inner[k * 2 + 1], ix1 = inner[k * 2 + 2], iz1 = inner[k * 2 + 3];
+        const ox0 = outer[k * 2], oz0 = outer[k * 2 + 1], ox1 = outer[k * 2 + 2], oz1 = outer[k * 2 + 3];
+        const y0 = ys[k], y1 = ys[k + 1];
+        const t0 = y0 + WALK_TOP, t1 = y1 + WALK_TOP;
+        const len = Math.hypot(ix1 - ix0, iz1 - iz0);
+        // facing: from the footpath towards the road
+        const fx = (ix0 + ix1 - ox0 - ox1) / 2, fz = (iz0 + iz1 - oz0 - oz1) / 2;
+        // kerb
+        faceQuad(cp, cu, [ix0, y0, iz0, ix1, y1, iz1, ix0, t0, iz0, ix1, t1, iz1], [along, 0, along + len, 0, along, WALK_TOP, along + len, WALK_TOP], fx, 0, fz);
+        // paving
+        faceQuad(walk, walkUv, [ix0, t0, iz0, ix1, t1, iz1, ox0, t0, oz0, ox1, t1, oz1], [ix0 / 2.4, iz0 / 2.4, ix1 / 2.4, iz1 / 2.4, ox0 / 2.4, oz0 / 2.4, ox1 / 2.4, oz1 / 2.4], 0, 1, 0);
+        // outer edge down into the ground
+        faceQuad(curb, curbUv, [ox0, y0 - 0.08, oz0, ox1, y1 - 0.08, oz1, ox0, t0, oz0, ox1, t1, oz1], [along, 0, along + len, 0, along, WALK_TOP, along + len, WALK_TOP], -fx, 0, -fz);
+        along += len;
+      }
     };
     const lineQuad = (ax: number, az: number, ay: number, bx: number, bz: number, by: number, w: number, color: THREE.Color) => {
       const dx = bx - ax, dz = bz - az;
@@ -201,7 +245,7 @@ export function buildChunk(data: ChunkData, key: string, ctx: BuildContext): Bui
       const lift = 0.04 + (8 - r.t) * 0.004;
       const y1 = ya + lift, y2 = yb + lift;
       quad(road, geo.lx[s], y1, geo.lz[s], geo.lx[s + 1], y2, geo.lz[s + 1], geo.rx[s], y1, geo.rz[s], geo.rx[s + 1], y2, geo.rz[s + 1]);
-      for (const [px, pz] of [[geo.lx[s], geo.lz[s]], [geo.rx[s], geo.rz[s]], [geo.lx[s + 1], geo.lz[s + 1]], [geo.lx[s + 1], geo.lz[s + 1]], [geo.rx[s], geo.rz[s]], [geo.rx[s + 1], geo.rz[s + 1]]]) roadUv.push(px / 7, pz / 7);
+      for (const [px, pz] of [[geo.lx[s], geo.lz[s]], [geo.rx[s], geo.rz[s]], [geo.lx[s + 1], geo.lz[s + 1]], [geo.lx[s + 1], geo.lz[s + 1]], [geo.rx[s], geo.rz[s]], [geo.rx[s + 1], geo.rz[s + 1]]]) roadUv.push(px / 4.5, pz / 4.5);
       if (net.degree[a] >= 3) junctions.add(a);
       if (net.degree[b] >= 3) junctions.add(b);
       const ax = net.nodeX[a], az = net.nodeZ[a], bx = net.nodeX[b], bz = net.nodeZ[b];
@@ -211,11 +255,30 @@ export function buildChunk(data: ChunkData, key: string, ctx: BuildContext): Bui
       const rxN = -uz, rzN = ux; // right normal (+z south)
       const elevated = ya > 0.6 || yb > 0.6;
 
-      // sidewalk (ground roads of residential class and above)
-      if (!elevated && r.t <= 7 && !r.k) {
-        const e = r.w / 2 + 2.3;
-        const sy = Math.min(ya, yb) + 0.02;
-        quad(walk, ax - rxN * e, sy, az - rzN * e, bx - rxN * e, sy, bz - rzN * e, ax + rxN * e, sy, az + rzN * e, bx + rxN * e, sy, bz + rzN * e);
+      // raised footpaths with kerbs on both sides, left out where a junction's corner takes over
+      const fpGaps = !elevated && hasFootpath(r) ? footpathGaps(net, ri, geo.cum, geo.cum[s], geo.cum[s + 1]) : null;
+      if (fpGaps) {
+        const fw = footpathWidth(r);
+        const hw = r.w / 2;
+        const c0 = geo.cum[s], c1 = geo.cum[s + 1];
+        const parts = subtractGaps(c0, c1, fpGaps);
+        for (const [p0, p1] of parts) {
+          const t0 = (p0 - c0) / (c1 - c0 || 1), t1 = (p1 - c0) / (c1 - c0 || 1);
+          for (const side of [0, 1]) {
+            const ex = side ? geo.rx : geo.lx, ez = side ? geo.rz : geo.lz;
+            // edge points at both nodes (mitred at bends), and the outer edge pushed out along the same mitre
+            const iax = ex[s], iaz = ez[s], ibx = ex[s + 1], ibz = ez[s + 1];
+            const k = 1 + fw / hw;
+            const oax = ax + (iax - ax) * k, oaz = az + (iaz - az) * k, obx = bx + (ibx - bx) * k, obz = bz + (ibz - bz) * k;
+            const lerp = (p: number, q: number, t: number) => p + (q - p) * t;
+            footpath(
+              [lerp(iax, ibx, t0), lerp(iaz, ibz, t0), lerp(iax, ibx, t1), lerp(iaz, ibz, t1)],
+              [lerp(oax, obx, t0), lerp(oaz, obz, t0), lerp(oax, obx, t1), lerp(oaz, obz, t1)],
+              [lerp(ya, yb, t0), lerp(ya, yb, t1)],
+              r.t <= 3,
+            );
+          }
+        }
       }
       // flyover deck sides, parapets, pillars
       if (elevated) {
@@ -235,7 +298,7 @@ export function buildChunk(data: ChunkData, key: string, ctx: BuildContext): Bui
           if (py < 3) continue;
           const px = ax + dx * t, pz = az + dz * t;
           const pillar = colored(new THREE.CylinderGeometry(0.7, 0.8, py - 1.0, 10), '#a8a49a');
-          bridge.push(...Array.from(place(pillar, px, (py - 1.0) / 2, pz).toNonIndexed().getAttribute('position').array as Float32Array));
+          bridge.push(...Array.from(place(pillar, px, (py - 1.0) / 2, pz).getAttribute('position').array as Float32Array));
           colliders.push({ type: 1, x: px, z: pz, r: 0.8, y0: -1, y1: py - 1.2, kind: 5 });
         }
       }
@@ -293,7 +356,9 @@ export function buildChunk(data: ChunkData, key: string, ctx: BuildContext): Bui
           const px = ax + dx * t + rxN * off * alt, pz = az + dz * t + rzN * off * alt;
           // arm (+z local) should point back toward the road centre
           const tx = -rxN * alt, tz = -rzN * alt;
-          lampSpots.push({ x: px, z: pz, y: ya + (yb - ya) * t, ry: Math.atan2(tx, tz) });
+          // standing on the footpath where there is one
+          const onWalk = fpGaps && !fpGaps.some(([g0, g1]) => d >= g0 && d <= g1) ? WALK_TOP : 0;
+          lampSpots.push({ x: px, z: pz, y: ya + (yb - ya) * t + onWalk, ry: Math.atan2(tx, tz) });
         }
       }
       // palms along the coast, street trees on residential roads
@@ -319,22 +384,39 @@ export function buildChunk(data: ChunkData, key: string, ctx: BuildContext): Bui
         signSpots.push({ x: sx, z: sz, ry: Math.atan2(-ux, -uz), name: r.n, urdu: r.u });
       }
     }
-    // junction discs
+    // junctions: asphalt shaped by the roads that meet, with rounded kerbed corners
     const jpos: number[] = [], juv: number[] = [];
     for (const jn of junctions) {
       // ownership: only the chunk that contains the node draws it
       const jx = net.nodeX[jn], jz = net.nodeZ[jn];
       if (Math.floor(jx / ctx.chunkSize) !== data.cx || Math.floor(jz / ctx.chunkSize) !== data.cz) continue;
-      let wmax = 0;
-      for (const e of net.adj[jn]) wmax = Math.max(wmax, net.roads[e.road].w);
-      if (wmax === 0) continue;
-      const rad = wmax * 0.62 + 0.8;
-      const y = net.nodeY[jn] + 0.04 + 9 * 0.004;
-      const n = 16;
+      const J = junctionAt(net, jn);
+      if (!J) continue;
+      const y = J.y + 0.04 + 9 * 0.004;
+      const o = J.outline, n = o.length / 2;
       for (let k = 0; k < n; k++) {
-        const a0 = (k / n) * Math.PI * 2, a1 = ((k + 1) / n) * Math.PI * 2;
-        jpos.push(jx, y, jz, jx + Math.cos(a1) * rad, y, jz + Math.sin(a1) * rad, jx + Math.cos(a0) * rad, y, jz + Math.sin(a0) * rad);
-        juv.push(jx / 7, jz / 7, (jx + Math.cos(a1) * rad) / 7, (jz + Math.sin(a1) * rad) / 7, (jx + Math.cos(a0) * rad) / 7, (jz + Math.sin(a0) * rad) / 7);
+        const ax2 = o[k * 2], az2 = o[k * 2 + 1], bx2 = o[((k + 1) % n) * 2], bz2 = o[((k + 1) % n) * 2 + 1];
+        // fan from the node; keep the triangle facing up
+        const up = (ax2 - jx) * (bz2 - jz) - (az2 - jz) * (bx2 - jx) < 0;
+        const [px, pz, qx, qz] = up ? [ax2, az2, bx2, bz2] : [bx2, bz2, ax2, az2];
+        jpos.push(jx, y, jz, px, y, pz, qx, y, qz);
+        juv.push(jx / 4.5, jz / 4.5, px / 4.5, pz / 4.5, qx / 4.5, qz / 4.5);
+      }
+      const painted = J.edges.some((e) => net.roads[e.road].t <= 3);
+      for (const c of J.corners) {
+        if (!c.walk) continue;
+        // the corner runs anticlockwise round the node; the footpath lies on its outer side
+        const m = c.pts.length / 2;
+        const outer: number[] = [];
+        for (let k = 0; k < m; k++) {
+          const p = Math.max(0, k - 1), q = Math.min(m - 1, k + 1);
+          let tx = c.pts[q * 2] - c.pts[p * 2], tz = c.pts[q * 2 + 1] - c.pts[p * 2 + 1];
+          const L = Math.hypot(tx, tz) || 1;
+          tx /= L;
+          tz /= L;
+          outer.push(c.pts[k * 2] + tz * c.walk, c.pts[k * 2 + 1] - tx * c.walk);
+        }
+        footpath(c.pts, outer, new Array(m).fill(J.y), painted);
       }
     }
     const mk = (pos: number[], uvs?: number[], cols?: number[]) => {
@@ -348,7 +430,9 @@ export function buildChunk(data: ChunkData, key: string, ctx: BuildContext): Bui
     };
     addMesh(mk(road, roadUv), mats.road);
     addMesh(mk(jpos, juv), mats.junction);
-    addMesh(mk(walk), mats.sidewalk);
+    addMesh(mk(walk, walkUv), mats.sidewalk);
+    addMesh(mk(curb, curbUv), mats.curb);
+    addMesh(mk(curbP, curbPUv), mats.curbPainted);
     addMesh(mk(mark, undefined, markCol), mats.marking);
     const bm = addMesh(mk(bridge), mats.bridge, true);
     if (bm) bm.castShadow = true;
@@ -370,13 +454,15 @@ export function buildChunk(data: ChunkData, key: string, ctx: BuildContext): Bui
   const tankSpots: { x: number; z: number; y: number }[] = [];
   const signQuads: number[] = [], signUvs: number[] = [];
   {
-    const per: { pos: number[]; uv: number[]; col: number[] }[] = [0, 1, 2, 3, 4, 5].map(() => ({ pos: [], uv: [], col: [] }));
+    const per: { pos: number[]; uv: number[]; col: number[] }[] = Array.from({ length: 9 }, () => ({ pos: [], uv: [], col: [] }));
     const roof = { pos: [] as number[], col: [] as number[] };
     const c = new THREE.Color();
     for (const b of data.b) {
       const kind = b.k === 1 ? 1 : b.k === 2 || b.k === 4 ? 2 : 0;
-      const variant = Math.floor(Math.abs(Math.sin(b.x * 0.1731 + b.z * 0.2917) * 9973.13)) % 2;
-      addBuilding(b, per[kind * 2 + variant], roof, c, kind, colliders);
+      const pick = Math.floor(Math.abs(Math.sin(b.x * 0.1731 + b.z * 0.2917) * 9973.13));
+      // glass curtain walls only on towers; other commercial blocks are plazas or concrete frames
+      const variant = kind === 2 ? (b.h >= 40 ? 0 : 1 + (pick % 2)) : pick % 3;
+      addBuilding(b, per[kind * 3 + variant], roof, c, kind, colliders);
       const area = polyAreaAbs(b.p);
       if ((b.k === 0 || b.k === 1) && area < 2500 && rng() < 0.85) {
         const count = b.k === 1 ? 3 : 1 + Math.floor(rng() * 2);
@@ -388,7 +474,7 @@ export function buildChunk(data: ChunkData, key: string, ctx: BuildContext): Bui
       // shop signboards on smaller commercial buildings facing the nearest road
       if (b.k === 2 && area < 1800 && rng() < 0.75) addShopSign(b, net, signQuads, signUvs, rng, ctx.shopSignRows);
     }
-    const names = ['house', 'house', 'apartment', 'apartment', 'commercial', 'commercial'] as const;
+    const names = ['house', 'house', 'house', 'apartment', 'apartment', 'apartment', 'commercial', 'commercial', 'commercial'] as const;
     per.forEach((p, i) => {
       if (!p.pos.length) return;
       const g = new THREE.BufferGeometry();
@@ -729,5 +815,6 @@ function addShopSign(b: BuildingRec, net: RoadNetwork, pos: number[], uv: number
   pos.push(p1[0], y0, p1[1], p2[0], y0, p2[1], p1[0], y1, p1[1], p2[0], y0, p2[1], p2[0], y1, p2[1], p1[0], y1, p1[1]);
   const row = Math.floor(rng() * rows);
   const v0 = 1 - (row + 1) / rows, v1 = 1 - row / rows;
-  uv.push(0, v0, 1, v0, 0, v1, 1, v0, 1, v1, 0, v1);
+  // seen from the street (outside), p2 is on the viewer's left: run the text from p2 to p1 so it reads correctly
+  uv.push(1, v0, 0, v0, 1, v1, 0, v0, 0, v1, 1, v1);
 }

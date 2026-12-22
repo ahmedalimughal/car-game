@@ -39,6 +39,8 @@ export class RoadNetwork {
   readonly nodeZ: Float32Array;
   readonly nodeY: Float32Array;
   readonly adj: Edge[][];
+  /** every road leaving each node, both directions, one-way roads included (for junction shapes) */
+  readonly incident: { road: number; other: number }[][];
   readonly degree: Uint8Array;
   readonly roads: RoadRec[];
   private hash = new Map<number, number[]>(); // cell -> packed (road << 12 | seg)
@@ -56,6 +58,7 @@ export class RoadNetwork {
       this.nodeY[i] = index.nodes[i * 3 + 2];
     }
     this.adj = Array.from({ length: n }, () => []);
+    this.incident = Array.from({ length: n }, () => []);
     this.degree = new Uint8Array(n);
     const undirected: Set<number>[] = Array.from({ length: n }, () => new Set());
     this.roads.forEach((r, ri) => {
@@ -64,9 +67,11 @@ export class RoadNetwork {
         const len = Math.hypot(this.nodeX[a] - this.nodeX[b], this.nodeZ[a] - this.nodeZ[b]);
         this.adj[a].push({ to: b, road: ri, len });
         if (!r.o) this.adj[b].push({ to: a, road: ri, len });
+        this.incident[a].push({ road: ri, other: b });
+        this.incident[b].push({ road: ri, other: a });
         undirected[a].add(b);
         undirected[b].add(a);
-        this.insertSeg(ri, s, r.w / 2 + 2);
+        this.insertSeg(ri, s, r.w / 2 + 3.5); // reaches past the footpath (see streets.ts)
         if (this.nodeY[a] > 0 || this.nodeY[b] > 0) this.elevatedCount++;
       }
     });
