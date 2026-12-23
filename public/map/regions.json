@@ -8,5 +8,24 @@
       "east": 67.1
     },
     "path": "map/dha-clifton/index.json"
+  },
+  "karachi": {
+    "name": "Karachi",
+    "bbox": {
+      "south": 24.772,
+      "west": 66.965,
+      "north": 24.95,
+      "east": 67.185
+    },
+    "districts": [
+      "dha-clifton",
+      "shahrah-e-faisal",
+      "saddar",
+      "gulshan",
+      "north-nazimabad",
+      "korangi",
+      "keamari"
+    ],
+    "path": "map/karachi/index.json"
   }
 }

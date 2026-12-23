@@ -90,53 +90,81 @@ function toFloat(src: THREE.BufferGeometry) {
  * Writes a pedestrian's instance matrix. The walk cycle rides along in the matrix's bottom row, which an
  * affine transform leaves unused (0, 0, 0, 1): one buffer per mesh to upload each frame instead of two.
  */
-export function setWalkMatrix(out: Float32Array, index: number, m: THREE.Matrix4, phase: number, amount: number) {
+/**
+ * @param run    0 walking .. 1 running (longer stride, pumping bent arms, forward lean)
+ * @param breath -1..1 idle breathing (chest rises and falls while standing)
+ */
+export function setWalkMatrix(out: Float32Array, index: number, m: THREE.Matrix4, phase: number, amount: number, run = 0, breath = 0) {
   const e = m.elements;
   const o = index * 16;
   for (let i = 0; i < 16; i++) out[o + i] = e[i];
   out[o + 3] = phase % (Math.PI * 2);
   out[o + 7] = amount;
+  out[o + 11] = run;
+  out[o + 15] = 1 + breath * 0.5;
 }
 
 /**
- * Vertex shader walk cycle: legs swing about the hip, arms about the shoulder the other way. The phase and
- * amount (0 standing .. 1 walking) are read from the instance matrix's bottom row, which is then reset so
- * the rest of the shader sees an ordinary transform.
+ * Vertex shader gait, a small procedural rig driven by the `_limb` weights baked into each character
+ * (arm, leg, shoulder height, hip height). Bottom up: knee and elbow fold, then thigh and upper arm swing
+ * about the hip and shoulder, then the upper body twists against the hips and leans into a run, and rises
+ * a little with each breath when standing. Phase, amount, run and breath ride in the instance matrix's
+ * bottom row, which is then reset so the rest of the shader sees an ordinary transform.
  */
 function patchWalk(shader: { vertexShader: string }, normals: boolean) {
+  const fns = `
+vec3 pRotX(vec3 p, float py, float a) {
+  float c = cos(a), s = sin(a), y = p.y - py;
+  return vec3(p.x, py + y * c - p.z * s, y * s + p.z * c);
+}
+vec3 pTwist(vec3 p, float a) {
+  float c = cos(a), s = sin(a);
+  return vec3(p.x * c + p.z * s, p.y, -p.x * s + p.z * c);
+}`;
   const setup = `mat4 pInst = instanceMatrix;
-vec2 pWalk = vec2(pInst[0][3], pInst[1][3]);
-pInst[0][3] = 0.0; pInst[1][3] = 0.0; pInst[2][3] = 0.0;
+vec4 pWalk = vec4(pInst[0][3], pInst[1][3], pInst[2][3], pInst[3][3] * 2.0 - 2.0);
+pInst[0][3] = 0.0; pInst[1][3] = 0.0; pInst[2][3] = 0.0; pInst[3][3] = 1.0;
 #define instanceMatrix pInst
+float pPh = pWalk.x, pAmt = clamp(pWalk.y, 0.0, 1.0), pRun = clamp(pWalk.z, 0.0, 1.0), pBreath = pWalk.w;
 float pSide = position.x >= 0.0 ? 1.0 : -1.0;
-float pSw = sin(pWalk.x) * pWalk.y;
+float pSin = sin(pPh), pCos = cos(pPh);
+float pHip = _limb.w, pSh = _limb.z;
 // legs fade out at the crotch so the inside of the thighs doesn't tear apart
 float pLeg = _limb.y * smoothstep(0.0, 0.06, abs(position.x));
-float wA = pSide * pSw * (pLeg * 0.42 - _limb.x * 0.32);
-float wC = cos(wA), wS = sin(wA);
-float wPivot = _limb.x > 0.0 ? _limb.z : _limb.w;
-// knee: while a leg swings forward the shin folds back so the foot clears the ground
-float kY = _limb.w * 0.52;
-float kA = 0.85 * max(0.0, -pSide * cos(pWalk.x)) * pWalk.y * pLeg * smoothstep(kY + 0.06, kY - 0.06, position.y);
-float kC = cos(kA), kS = sin(kA);
+float pArm = _limb.x;
+// upper body: everything from the waist up (arms included) twists and leans with the chest
+float pUp = smoothstep(pHip - 0.02, pHip + 0.25 * (pSh - pHip), position.y) * (1.0 - _limb.y);
+// thigh (positive = foot back) and upper arm (opposite leg); a run swings further, thighs carried forward
+float legA = pSide * pSin * pAmt * (0.42 + 0.3 * pRun) - pAmt * pRun * 0.12;
+float armA = -pSide * pSin * pAmt * (0.3 + 0.38 * pRun);
+float wA = legA * pLeg + armA * pArm;
+float wPivot = pArm > 0.0 ? pSh : pHip;
+// knee: folds back while the leg swings through, a little bent through the stance; much more when running
+float kY = pHip * 0.52;
+float swing = max(0.0, -pSide * pCos);
+float kA = pAmt * pLeg * smoothstep(kY + 0.06, kY - 0.06, position.y) * ((0.8 + 0.9 * pRun) * swing + 0.08 + 0.25 * pRun);
+// elbow: relaxed bend walking, deeper as the arm comes forward; ~80 degrees and pumping when running
+float eY = pSh - 0.58 * (pSh - pHip);
+float fwdArm = max(0.0, -armA);
+float eA = -pArm * smoothstep(eY + 0.05, eY - 0.05, position.y) * (0.16 + pAmt * (0.12 + 0.6 * fwdArm) + pRun * pAmt * 1.15);
+// torso: shoulders turn against the hips, lean into a run
+float tw = -pSin * pAmt * (0.09 + 0.07 * pRun) * pUp;
+float lean = (0.025 * pAmt + 0.2 * pRun * pAmt) * pUp;
 `;
-  const move = `vec3 transformed = position;
-float kRel = position.y - kY;
-transformed.y = kY + kRel * kC - position.z * kS;
-transformed.z = kRel * kS + position.z * kC;
-float wY = transformed.y - wPivot;
-float wZ = transformed.z;
-transformed.y = wPivot + wY * wC - wZ * wS;
-transformed.z = wY * wS + wZ * wC;
+  const move = `vec3 transformed = pRotX(position, kY, kA);
+transformed = pRotX(transformed, eY, eA);
+transformed = pRotX(transformed, wPivot, wA);
+transformed = pRotX(transformed, pHip, lean);
+transformed = pTwist(transformed, tw);
+transformed.y += pBreath * 0.007 * pUp * (1.0 - pAmt);
 #ifdef USE_ALPHAHASH
   vPosition = vec3( position );
 #endif`;
-  let vs = shader.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 _limb;');
+  let vs = shader.vertexShader.replace('#include <common>', `#include <common>\nattribute vec4 _limb;${fns}`);
   if (normals)
     vs = vs.replace(
       '#include <beginnormal_vertex>',
-      `${setup}vec3 kN = vec3(normal.x, normal.y * kC - normal.z * kS, normal.y * kS + normal.z * kC);
-vec3 objectNormal = vec3(kN.x, kN.y * wC - kN.z * wS, kN.y * wS + kN.z * wC);
+      `${setup}vec3 objectNormal = pTwist(pRotX(pRotX(pRotX(pRotX(normal, 0.0, kA), 0.0, eA), 0.0, wA), 0.0, lean), tw);
 #ifdef USE_TANGENT
   vec3 objectTangent = vec3( tangent.xyz );
 #endif`,

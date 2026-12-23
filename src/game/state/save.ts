@@ -93,6 +93,8 @@ export interface SaveData {
   settings: Settings;
   seenTips: string[];
   lastPos?: { x: number; z: number; heading: number };
+  /** which pedestrian model the player walks as (index into the people pack) */
+  character?: number;
   gameTime: number; // hours 0..24
 }
 

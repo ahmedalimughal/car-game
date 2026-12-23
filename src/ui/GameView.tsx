@@ -80,6 +80,44 @@ function GameOverlay({ game, onExit, onRetry }: { game: Game; onExit(): void; on
     return () => clearTimeout(t);
   }, [s.ready]);
 
+  // Cursor: hidden and locked to the game while driving; Esc (or losing the lock) opens the pause menu.
+  const playing = s.ready && !s.paused && !s.failure && !s.result && !touch;
+  useEffect(() => {
+    const el = game.renderer?.domElement;
+    if (!el) return;
+    let released = false; // we released it ourselves (menu/dialog), so don't treat it as Esc
+    const lock = () => {
+      if (document.pointerLockElement === el) return;
+      try {
+        const r = el.requestPointerLock() as unknown as Promise<void> | undefined;
+        r?.catch?.(() => {}); // refused without a click (or right after Esc): the next click locks
+      } catch {
+        /* not supported */
+      }
+    };
+    const onChange = () => {
+      if (document.pointerLockElement !== el && !released && playing) game.setPaused(true);
+    };
+    const onClick = () => playing && lock();
+    document.body.classList.toggle('playing', playing); // hides the cursor even when the lock was refused
+    document.addEventListener('pointerlockchange', onChange);
+    el.addEventListener('click', onClick);
+    if (playing) lock();
+    else if (document.pointerLockElement === el) {
+      released = true;
+      document.exitPointerLock();
+    }
+    return () => {
+      released = true;
+      document.removeEventListener('pointerlockchange', onChange);
+      el.removeEventListener('click', onClick);
+    };
+  }, [game, playing]);
+  useEffect(() => () => {
+    document.body.classList.remove('playing');
+    if (document.pointerLockElement) document.exitPointerLock();
+  }, []);
+
   return (
     <>
       {s.ready && <HUD game={game} s={s} />}

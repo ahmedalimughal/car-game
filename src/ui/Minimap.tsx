@@ -32,7 +32,7 @@ export function Minimap({ game, rotate, zoom }: { game: Game; rotate: boolean; z
         c.height = H;
       }
       const g = c.getContext('2d')!;
-      const p = game.player.physics;
+      const p = game.focus; // the car, or the player on foot
       const { rotate: rot, zoom: zm } = opts.current;
       // speed-based zoom: look further ahead at speed (smoothed)
       const want = (150 + Math.min(260, Math.abs(p.speed) * 6.5)) * zm;
@@ -112,6 +112,19 @@ export function Minimap({ game, rotate, zoom }: { game: Game; rotate: boolean; z
         const [sx0, sy0] = toScreen(mk.x, mk.z);
         const [sx, sy, edge] = clampEdge(sx0, sy0);
         drawWaypoint(g, sx, sy, (edge ? 6 : 8) * dpr, mk.color, !!edge);
+      }
+      // the parked car while walking
+      if (game.walking) {
+        const cp = game.player.physics;
+        const [cx0, cy0] = toScreen(cp.x, cp.z);
+        const [cx, cy] = clampEdge(cx0, cy0);
+        g.fillStyle = '#e8eef2';
+        g.strokeStyle = '#0e1a20';
+        g.lineWidth = 2 * dpr;
+        g.beginPath();
+        g.arc(cx, cy, 5 * dpr, 0, Math.PI * 2);
+        g.fill();
+        g.stroke();
       }
       // player
       drawPlayerArrow(g, ax, ay, rot ? 0 : Math.PI - p.heading, 9 * dpr);

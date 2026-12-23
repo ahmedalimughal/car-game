@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { MapIndex } from '../game/world/MapData';
+import { makeProjection, type MapIndex } from '../game/world/MapData';
 import type { Weather } from '../game/world/Environment';
 import { Page } from './Screens';
 import { Segmented } from './kit';
@@ -12,11 +12,20 @@ interface Props {
   onPick(spawn: { x: number; z: number }, extra?: { weather?: Weather; hour?: number }): void;
 }
 
-/** Districts from the brief that are not yet compiled into the playable map. */
-const UPCOMING = [
-  'Saddar & Empress Market', 'Mazar-e-Quaid', 'I.I. Chundrigar Road', 'Karachi Port', 'Shahrah-e-Faisal & Karsaz',
-  'Tariq Road & Bahadurabad', 'Korangi Road', 'Gulshan-e-Iqbal & University Road', 'North Nazimabad', 'Jinnah International Airport',
+/** Districts from the brief, and a point in each (lat, lon), listed as "not in this build" when the map doesn't reach them. */
+const UPCOMING: [string, number, number][] = [
+  ['Saddar & Empress Market', 24.8607, 67.03], ['Mazar-e-Quaid', 24.8753, 67.04], ['I.I. Chundrigar Road', 24.849, 67.009],
+  ['Karachi Port', 24.83, 66.98], ['Shahrah-e-Faisal & Karsaz', 24.8768, 67.0925], ['Tariq Road & Bahadurabad', 24.8727, 67.0622],
+  ['Korangi Road', 24.835, 67.085], ['Gulshan-e-Iqbal & University Road', 24.92, 67.1], ['North Nazimabad', 24.94, 67.04],
+  ['Jinnah International Airport', 24.9008, 67.1681], ['Malir & Landhi', 24.88, 67.2], ['Korangi Industrial Area', 24.83, 67.12],
+  ['Orangi & Baldia', 24.95, 66.98], ['Gulistan-e-Jauhar', 24.915, 67.135],
 ];
+
+/** Is (lat, lon) inside the playable map? */
+function inMap(index: MapIndex, lat: number, lon: number) {
+  const { x, z } = makeProjection(index.origin).toWorld(lat, lon);
+  return (index.districts ?? [index.bounds]).some((b) => x > b.minX && x < b.maxX && z > b.minZ && z < b.maxZ);
+}
 
 const MOODS: { label: string; weather: Weather; hour: number }[] = [
   { label: 'Sunrise', weather: 'sunny', hour: 6.4 },
@@ -66,7 +75,7 @@ export function LocationSelect({ index, onBack, onPick }: Props) {
               <p>{DESC[l.k] ?? 'Start driving from here.'}</p>
             </button>
           ))}
-          {UPCOMING.map((u) => (
+          {UPCOMING.filter(([, lat, lon]) => !inMap(index, lat, lon)).map(([u]) => (
             <button key={u} className="card" disabled>
               <div className="card-top">
                 <Icon name="map" />

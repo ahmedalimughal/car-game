@@ -10,7 +10,7 @@ import { SettingsScreen, ControlsScreen } from './ui/Screens';
 import { GameView } from './ui/GameView';
 import { MenuBackdrop } from './ui/MenuBackdrop';
 import { applyDisplay } from './ui/display';
-import { loadMapIndex, type MapIndex } from './game/world/MapData';
+import { loadMapIndex, loadRegions, type MapIndex } from './game/world/MapData';
 
 export type Screen = 'menu' | 'garage' | 'career' | 'location' | 'settings' | 'controls' | 'game';
 
@@ -23,7 +23,8 @@ export interface LaunchOptions {
   fresh?: boolean;
 }
 
-export const REGION = 'dha-clifton';
+/** Regions in order of preference: the whole-city map when it has been built, else the first slice. */
+const PREFERRED_REGIONS = ['karachi', 'dha-clifton'];
 
 export default function App() {
   const [screen, setScreen] = useState<Screen>('menu');
@@ -31,9 +32,16 @@ export default function App() {
   const [launch, setLaunch] = useState<LaunchOptions>({});
   const [index, setIndex] = useState<MapIndex | null>(null);
   const [mapError, setMapError] = useState('');
+  const [region, setRegion] = useState(PREFERRED_REGIONS.at(-1)!);
 
   useEffect(() => {
-    loadMapIndex(REGION)
+    loadRegions()
+      .catch(() => ({}) as Record<string, unknown>)
+      .then((regions) => {
+        const id = PREFERRED_REGIONS.find((r) => r in regions) ?? PREFERRED_REGIONS.at(-1)!;
+        setRegion(id);
+        return loadMapIndex(id);
+      })
       .then(setIndex)
       .catch((e) => setMapError(String(e.message ?? e)));
   }, []);
@@ -59,7 +67,7 @@ export default function App() {
   let page: JSX.Element;
   switch (screen) {
     case 'game':
-      return <GameView save={save} region={REGION} launch={launch} onExit={exitGame} />;
+      return <GameView save={save} region={region} launch={launch} onExit={exitGame} />;
     case 'garage':
       page = <Garage save={save} onChange={update} onBack={back} onDrive={() => play({})} />;
       break;

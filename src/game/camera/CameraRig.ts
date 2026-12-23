@@ -52,9 +52,17 @@ export class CameraRig {
     this.lastMouse = { x: e.clientX, y: e.clientY };
   };
   private onMove = (e: PointerEvent) => {
-    if (!this.dragging) return;
-    const dx = e.clientX - this.lastMouse.x, dy = e.clientY - this.lastMouse.y;
+    // cursor locked while driving: the mouse looks around freely (no drag needed)
+    const locked = document.pointerLockElement === this.dom;
+    if (!this.dragging && !locked) return;
+    const dx = locked ? e.movementX * 0.6 : e.clientX - this.lastMouse.x, dy = locked ? e.movementY * 0.6 : e.clientY - this.lastMouse.y;
     this.lastMouse = { x: e.clientX, y: e.clientY };
+    if (this.onFoot) {
+      this.footYaw -= dx * 0.006 * this.sensitivity;
+      this.footPitch = Math.max(-0.35, Math.min(1.2, this.footPitch + dy * 0.004 * this.sensitivity));
+      this.footIdle = 0;
+      return;
+    }
     if (this.mode === 'orbit') {
       this.orbitYaw -= dx * 0.006 * this.sensitivity;
       this.orbitPitch = Math.max(-0.1, Math.min(1.4, this.orbitPitch + dy * 0.005 * this.sensitivity));
@@ -67,8 +75,70 @@ export class CameraRig {
     this.dragging = false;
   };
   private onWheel = (e: WheelEvent) => {
+    if (this.onFoot) {
+      this.footDist = Math.max(1.8, Math.min(8, this.footDist * (1 + Math.sign(e.deltaY) * 0.1)));
+      return;
+    }
     if (this.mode === 'orbit' || this.mode === 'chase') this.orbitDist = Math.max(4, Math.min(30, this.orbitDist * (1 + Math.sign(e.deltaY) * 0.1)));
   };
+
+  // ---- on-foot third-person camera ----
+  /** true while the player walks: the mouse turns footYaw / footPitch instead of the car cameras */
+  onFoot = false;
+  footYaw = 0;
+  private footPitch = 0.22;
+  private footDist = 3.6;
+  private footIdle = 0;
+
+  /** Start following a walker, the camera kept where it was looking. */
+  beginFoot(yaw: number) {
+    this.onFoot = true;
+    this.footYaw = yaw;
+    this.footPitch = 0.22;
+    this.footIdle = 0;
+  }
+
+  endFoot() {
+    this.onFoot = false;
+    this.dragYaw = 0;
+  }
+
+  /** Over-the-shoulder camera behind a person; the mouse orbits it, walls pull it in. */
+  updateFoot(dt: number, f: { x: number; y: number; z: number; heading: number; speed: number }, world: World) {
+    this.camera.fov += (60 - this.camera.fov) * Math.min(1, dt * 3);
+    this.camera.near = 0.1;
+    this.camera.updateProjectionMatrix();
+    // with no mouse input for a while, drift round behind the direction of travel
+    this.footIdle += dt;
+    if (this.footIdle > 1.5 && f.speed > 0.8) {
+      let d = f.heading - this.footYaw;
+      while (d > Math.PI) d -= Math.PI * 2;
+      while (d < -Math.PI) d += Math.PI * 2;
+      this.footYaw += d * Math.min(1, dt * 0.8);
+    }
+    const yaw = this.footYaw + (this.lookBack ? Math.PI : 0);
+    const fx = Math.sin(yaw), fz = Math.cos(yaw);
+    // shoulder offset to the right so the character doesn't hide what's ahead
+    const rx = -fz * 0.45, rz = fx * 0.45;
+    const tx = f.x + rx, ty = f.y + 1.55, tz = f.z + rz;
+    const d = this.footDist;
+    const cp = Math.cos(this.footPitch), sp = Math.sin(this.footPitch);
+    const desiredPos = new THREE.Vector3(tx - fx * cp * d, ty + sp * d, tz - fz * cp * d);
+    const t = world.collision.raycast(f.x, f.z, desiredPos.x, desiredPos.z, f.y + 1.5);
+    if (t < 1) {
+      const k = Math.max(0.12, t - 0.06);
+      desiredPos.x = f.x + (desiredPos.x - f.x) * k;
+      desiredPos.z = f.z + (desiredPos.z - f.z) * k;
+    }
+    const ground = world.groundHeight(desiredPos.x, desiredPos.z, desiredPos.y) + 0.3;
+    if (desiredPos.y < ground) desiredPos.y = ground;
+    const desiredLook = new THREE.Vector3(tx + fx * 2, ty - 0.1 - sp * 1.2, tz + fz * 2);
+    // fast follow (a person stops and turns quickly); smoothed so the car→foot switch glides
+    this.pos.lerp(desiredPos, 1 - Math.exp(-dt * 12));
+    this.look.lerp(desiredLook, 1 - Math.exp(-dt * 16));
+    this.camera.position.copy(this.pos);
+    this.camera.lookAt(this.look);
+  }
 
   next() {
     const modes: CameraMode[] = ['chase', 'cockpit', 'bonnet', 'cinematic', 'orbit'];

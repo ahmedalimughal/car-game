@@ -586,3 +586,6 @@ a { color: var(--tx-2); }
 @media (hover: none) and (pointer: coarse) {
   .hud-tl { width: calc(var(--u) * 300); }
 }
+
+/* driving: no cursor (pointer lock, or just hidden if the browser refused the lock) */
+body.playing, body.playing * { cursor: none !important; }

@@ -60,6 +60,8 @@ export interface MapIndex {
   chunkSize: number;
   grid: number;
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
+  /** a map built district by district: the rectangles built so far (bounds is their bounding box) */
+  districts?: { id: string; n: string; minX: number; maxX: number; minZ: number; maxZ: number }[];
   nodes: number[]; // flat [x, z, y, ...]
   roads: RoadRec[];
   signals: [number, number][];

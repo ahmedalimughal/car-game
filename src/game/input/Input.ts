@@ -85,6 +85,35 @@ export class Input {
     return codes.some((c) => this.keys.has(c));
   }
 
+  /** On foot: move (x right, y forward) from the drive keys / arrows / left stick, Shift (or A / L3) to run,
+   *  the handbrake key (or X) to jump. */
+  readFoot(): { x: number; y: number; run: boolean; jump: boolean } {
+    if (!this.enabled) return { x: 0, y: 0, run: false, jump: false };
+    const b = this.bind;
+    let x = (this.key(b.steerRight, 'ArrowRight') ? 1 : 0) - (this.key(b.steerLeft, 'ArrowLeft') ? 1 : 0);
+    let y = (this.key(b.accelerate, 'ArrowUp') ? 1 : 0) - (this.key(b.brake, 'ArrowDown') ? 1 : 0);
+    let run = this.key('ShiftLeft', 'ShiftRight');
+    let jump = this.key(b.handbrake) || this.touch.handbrake;
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    for (const gp of pads) {
+      if (!gp || !gp.connected) continue;
+      const ax = gp.axes[0] ?? 0, ay = gp.axes[1] ?? 0;
+      if (Math.hypot(ax, ay) > 0.15) {
+        x = ax;
+        y = -ay;
+        this.usingGamepad = true;
+      }
+      run = run || !!gp.buttons[0]?.pressed || !!gp.buttons[10]?.pressed;
+      jump = jump || !!gp.buttons[2]?.pressed;
+      break;
+    }
+    if (this.touch.throttle || this.touch.brake || this.touch.steer) {
+      x = this.touch.steer;
+      y = this.touch.throttle - this.touch.brake;
+    }
+    return { x, y, run, jump };
+  }
+
   read(dt: number): InputState {
     if (!this.enabled) return { throttle: 0, brake: 0, steer: 0, handbrake: false };
     const b = this.bind;

@@ -218,11 +218,12 @@ export class MapTiles {
     }
   }
 
-  /** Whole-region raster for zoomed-out views (built once, ~0.18 px/m). */
+  /** Whole-region raster for zoomed-out views (built once, ~0.18 px/m; coarser for a big map so the canvas
+   *  stays under ~8 megapixels, well inside every browser's canvas limit). */
   overview(): { canvas: HTMLCanvasElement; x0: number; z0: number; res: number } {
     const b = this.index.bounds;
-    const res = 0.18;
     const pad = 400;
+    const res = Math.min(0.18, Math.sqrt(8e6 / ((b.maxX - b.minX + pad * 2) * (b.maxZ - b.minZ + pad * 2))));
     const x0 = b.minX - pad, z0 = b.minZ - pad;
     if (!this.overviewCanvas) {
       const c = document.createElement('canvas');

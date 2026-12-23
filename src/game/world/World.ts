@@ -46,6 +46,8 @@ export class World {
   private lastStreamPos = new THREE.Vector2(1e9, 1e9);
   readonly water: THREE.Mesh;
   private globalAreasGroup = new THREE.Group();
+  /** trees of the always-resident big areas, in tiles (see buildGlobalAreas) */
+  private globalVegetation: { mesh: THREE.InstancedMesh; x: number; z: number }[] = [];
   viewRadius = 900;
   quality = 2;
   wetness = 0;
@@ -329,6 +331,16 @@ export class World {
     // drop the dummy terrain mesh of the fake chunk (first child)
     const terrain = built.group.children[0];
     built.group.remove(terrain);
+    // their trees span the whole city as a handful of instanced meshes, which would never be culled and would
+    // all be drawn (and shadowed) every frame: cut them into tiles that follow the same distance LOD as chunks
+    for (const im of built.vegetation) {
+      built.group.remove(im);
+      for (const t of splitInstances(im, this.chunkSize)) {
+        built.group.add(t.mesh);
+        this.globalVegetation.push(t);
+      }
+      im.dispose();
+    }
     this.globalAreasGroup.add(built.group);
     built.colliders.forEach((c) => this.collision.add('global', c));
   }
@@ -443,6 +455,11 @@ export class World {
         m.visible = d < this.vegetationRadius;
         m.castShadow = d < 330;
       }
+    }
+    for (const t of this.globalVegetation) {
+      const d = Math.hypot(t.x - px, t.z - pz);
+      t.mesh.visible = d < this.vegetationRadius;
+      t.mesh.castShadow = d < 330;
     }
     this.water.position.x = Math.round(px / 50) * 50;
     this.water.position.z = Math.round(pz / 50) * 50;
@@ -574,6 +591,9 @@ export class World {
     this.mats.buildings.forEach((m) => (m.emissiveIntensity = f * 0.9));
     this.facadeUniforms.uKdNight.value = f;
     this.mats.shopSigns.emissiveIntensity = f * 0.6;
+    // night readability: the near-black asphalt texture gets lifted so lamps, headlights and the city glow
+    // actually show on the road (a real night photo is exposed far brighter than a physical render)
+    for (const m of [this.mats.road, this.mats.junction]) m.color.set(ROAD_COLOR).multiplyScalar(1 + f * 1.3);
   }
 
   setWetness(w: number) {
@@ -585,4 +605,35 @@ export class World {
     this.mats.sidewalk.roughness = 0.92 - w * 0.5;
     this.mats.terrain.color.setScalar(1 - w * 0.25);
   }
+}
+
+/** Cut an instanced mesh into one mesh per `tile` x `tile` square of its instances, each with tight bounds. */
+function splitInstances(im: THREE.InstancedMesh, tile: number) {
+  const m = new THREE.Matrix4();
+  const buckets = new Map<string, number[]>();
+  for (let i = 0; i < im.count; i++) {
+    im.getMatrixAt(i, m);
+    const k = `${Math.floor(m.elements[12] / tile)}_${Math.floor(m.elements[14] / tile)}`;
+    let b = buckets.get(k);
+    if (!b) buckets.set(k, (b = []));
+    b.push(i);
+  }
+  const out: { mesh: THREE.InstancedMesh; x: number; z: number }[] = [];
+  for (const list of buckets.values()) {
+    const t = new THREE.InstancedMesh(im.geometry, im.material, list.length);
+    let x = 0, z = 0;
+    list.forEach((src, i) => {
+      im.getMatrixAt(src, m);
+      t.setMatrixAt(i, m);
+      x += m.elements[12];
+      z += m.elements[14];
+    });
+    t.name = im.name;
+    t.castShadow = im.castShadow;
+    t.receiveShadow = im.receiveShadow;
+    t.customDepthMaterial = im.customDepthMaterial;
+    t.computeBoundingSphere();
+    out.push({ mesh: t, x: x / list.length, z: z / list.length });
+  }
+  return out;
 }

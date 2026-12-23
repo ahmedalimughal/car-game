@@ -6,6 +6,7 @@
 //   c_<cx>_<cz>.json  – per-chunk buildings, area polygons and terrain (land/sea) grid
 //
 // Usage: node scripts/build-map.mjs [regionId]
+// A region made of districts (see regions.mjs) is built from every district whose download has finished.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -15,7 +16,22 @@ const regionId = process.argv[2] ?? 'dha-clifton';
 const region = REGIONS[regionId];
 const rawDir = path.resolve('data/raw', regionId);
 const outDir = path.resolve('public/map', regionId);
+// the raw folders to read, and the rectangles (lat/lon) they cover
+let rawDirs = [rawDir];
+let areas = [{ id: regionId, name: region.name, bbox: region.bbox }];
+if (region.districts) {
+  areas = region.districts.filter((d) => fs.existsSync(path.join(rawDir, d.id, 'done.json')));
+  // the game switches to this map as soon as it exists, so it must at least hold the first district
+  if (!areas.includes(region.districts[0])) {
+    console.error(`"${region.districts[0].id}" (the first district) hasn't finished downloading yet: node scripts/fetch-osm.mjs ${regionId}`);
+    process.exit(1);
+  }
+  rawDirs = areas.map((d) => path.join(rawDir, d.id));
+  console.log('districts: ' + areas.map((d) => d.id).join(', '));
+}
 fs.mkdirSync(outDir, { recursive: true });
+// old chunks from a smaller build would linger: start clean
+for (const f of fs.readdirSync(outDir)) if (/^c_.*\.json$/.test(f)) fs.unlinkSync(path.join(outDir, f));
 
 const CHUNK = 400; // metres
 const GRID = 20; // terrain grid spacing (m)
@@ -28,18 +44,41 @@ const M_PER_DEG_LON = 111412.84 * Math.cos(LAT0) - 93.5 * Math.cos(3 * LAT0);
 const proj = (lat, lon) => [(lon - ORIGIN.lon) * M_PER_DEG_LON, -(lat - ORIGIN.lat) * M_PER_DEG_LAT];
 const r1 = (v) => Math.round(v * 10) / 10;
 
+/** Raw files (full paths) for a layer: `<name>.json` or its tiles `<name>_<i>_<j>.json`, in every raw folder. */
+const layerFiles = (name) =>
+  rawDirs.flatMap((dir) =>
+    fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f === `${name}.json` || new RegExp(`^${name}_\\d+_\\d+\\.json$`).test(f)).sort().map((f) => path.join(dir, f)) : [],
+  );
+/** Every element of a layer, once (ways crossing a tile border come back in both tiles). */
 const load = (name) => {
-  const f = path.join(rawDir, `${name}.json`);
-  if (!fs.existsSync(f)) {
-    console.warn(`missing ${f}`);
+  const files = layerFiles(name);
+  if (!files.length) {
+    console.warn(`missing ${name} in ${rawDirs.join(', ')}`);
     return [];
   }
-  return JSON.parse(fs.readFileSync(f, 'utf8')).elements;
+  if (files.length === 1) return JSON.parse(fs.readFileSync(files[0], 'utf8')).elements;
+  const seen = new Set(), out = [];
+  for (const f of files)
+    for (const el of JSON.parse(fs.readFileSync(f, 'utf8')).elements) {
+      const id = el.type + el.id;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      out.push(el);
+    }
+  return out;
 };
 
-const [bx0, bz1] = proj(region.bbox.south, region.bbox.west);
-const [bx1, bz0] = proj(region.bbox.north, region.bbox.east);
-const bounds = { minX: bx0, maxX: bx1, minZ: bz0, maxZ: bz1 };
+// the built part: each finished rectangle in metres, and their bounding box
+const rects = areas.map((a) => {
+  const [x0, z1] = proj(a.bbox.south, a.bbox.west);
+  const [x1, z0] = proj(a.bbox.north, a.bbox.east);
+  return { id: a.id, n: a.name, minX: x0, maxX: x1, minZ: z0, maxZ: z1 };
+});
+const bounds = {
+  minX: Math.min(...rects.map((r) => r.minX)), maxX: Math.max(...rects.map((r) => r.maxX)),
+  minZ: Math.min(...rects.map((r) => r.minZ)), maxZ: Math.max(...rects.map((r) => r.maxZ)),
+};
+const inBuilt = (x, z, pad = 0) => rects.some((r) => x >= r.minX - pad && x <= r.maxX + pad && z >= r.minZ - pad && z <= r.maxZ + pad);
 console.log('bounds (m):', bounds);
 
 const chunkKey = (x, z) => `${Math.floor(x / CHUNK)}_${Math.floor(z / CHUNK)}`;
@@ -269,16 +308,12 @@ const sdAt = (x, z) => {
   return sd[j * GW + i];
 };
 let bCount = 0;
-const buildingEls = [];
 const seenB = new Set();
-for (const f of fs.readdirSync(rawDir).filter((f) => f.startsWith('buildings'))) {
-  for (const el of load(f.replace('.json', ''))) {
-    if (seenB.has(el.id)) continue; // ways crossing tile borders appear in two tiles
-    seenB.add(el.id);
-    buildingEls.push(el);
-  }
-}
-for (const el of buildingEls) {
+// one tile file at a time (a whole city of raw buildings doesn't need to sit in memory at once)
+for (const f of layerFiles('buildings'))
+for (const el of JSON.parse(fs.readFileSync(f, 'utf8')).elements) {
+  if (seenB.has(el.id)) continue; // ways crossing tile borders appear in two tiles
+  seenB.add(el.id);
   if (el.type !== 'way' || !el.geometry || el.geometry.length < 4) continue;
   const t = el.tags || {};
   let pts = el.geometry.map((g) => proj(g.lat, g.lon));
@@ -401,15 +436,15 @@ console.log(`signals ${signals.length}, pois ${pois.length}, bumps ${bumps.lengt
 const CURATED = [
   { n: 'Teen Talwar', q: /teen talwar|three swords/i, ll: [24.8336, 67.0336], k: 'landmark' },
   { n: 'Do Talwar', q: /do talwar|two swords/i, ll: [24.8156, 67.0457], k: 'landmark' },
-  { n: 'Dolmen Mall Clifton', q: /dolmen mall clifton|dolmen mall/i, ll: [24.8021, 67.0294], k: 'mall' },
+  { n: 'Dolmen Mall Clifton', q: /^dolmen mall( clifton)?$/i, ll: [24.8021, 67.0294], k: 'mall' },
   { n: 'Sea View Beach', q: /clifton beach|^sea ?view( beach)?$/i, ll: [24.7963, 67.0411], k: 'beach', coast: true },
   { n: 'Do Darya', q: /do darya|dodarya/i, ll: [24.784, 67.064], k: 'food', coast: true },
   { n: 'Emaar Crescent Bay', q: /emaar|crescent bay|coral tower/i, ll: [24.8042, 67.0203], k: 'landmark' },
   { n: 'Bagh Ibn-e-Qasim', q: /bagh.?e?.?ibn.?e?.?qasim|ibn-e-qasim/i, ll: [24.8128, 67.0288], k: 'park' },
   { n: "Abdullah Shah Ghazi Shrine", q: /abdullah shah ghazi/i, ll: [24.8137, 67.0322], k: 'landmark' },
   { n: 'Ocean Mall', q: /ocean mall/i, ll: [24.8245, 67.0339], k: 'mall' },
-  { n: 'Port Grand (approach)', q: /^$/, ll: [24.8402, 67.0216], k: 'landmark' },
-  { n: 'Zamzama Commercial', q: /zamzama/i, ll: [24.8158, 67.0378], k: 'market' },
+  { n: 'Port Grand', q: /port grand/i, ll: [24.8428, 66.9946], k: 'food' },
+  { n: 'Zamzama Commercial', q: /^zamzama( commercial| boulevard| park)?$/i, ll: [24.8158, 67.0378], k: 'market' },
   { n: 'Khadda Market', q: /khadda market/i, ll: [24.8133, 67.0472], k: 'market' },
   { n: 'Bukhari Commercial', q: /bukhari commercial/i, ll: [24.7983, 67.0597], k: 'market' },
   { n: 'Ittehad Commercial', q: /ittehad commercial/i, ll: [24.8004, 67.0569], k: 'market' },
@@ -417,9 +452,30 @@ const CURATED = [
   { n: 'Sunset Boulevard', q: /^$/, ll: [24.8259, 67.0533], k: 'road' },
   { n: 'DHA Phase 8 – Zulfiqar Ave', q: /^$/, ll: [24.7899, 67.0624], k: 'road' },
   { n: 'Clifton Block 2', q: /^$/, ll: [24.8226, 67.0287], k: 'area' },
+  // central and north (the karachi region)
+  { n: 'Mazar-e-Quaid', q: /mazar.?e.?quaid|quaid.?e.?azam.*(mausoleum|tomb)|jinnah mausoleum/i, ll: [24.8753, 67.0400], k: 'landmark' },
+  { n: 'Empress Market', q: /empress market/i, ll: [24.8607, 67.0300], k: 'market' },
+  { n: 'Frere Hall', q: /frere hall/i, ll: [24.8476, 67.0326], k: 'landmark' },
+  { n: 'Merewether Tower', q: /merewether/i, ll: [24.8519, 67.0009], k: 'landmark' },
+  { n: 'I.I. Chundrigar Road', q: /^$/, ll: [24.8490, 67.0090], k: 'road' },
+  { n: 'Keamari', q: /^keamari$|^kiamari$/i, ll: [24.8170, 66.9800], k: 'area' },
+  { n: 'Saddar', q: /^saddar$/i, ll: [24.8580, 67.0290], k: 'area' },
+  { n: 'Tariq Road', q: /^$/, ll: [24.8727, 67.0622], k: 'market' },
+  { n: 'Bahadurabad Chowrangi', q: /bahadurabad chowrangi/i, ll: [24.8818, 67.0687], k: 'area' },
+  { n: 'Hill Park', q: /^hill park$/i, ll: [24.8774, 67.0681], k: 'park' },
+  { n: 'Shahrah-e-Faisal – Nursery', q: /^$/, ll: [24.8638, 67.0737], k: 'road' },
+  { n: 'Karsaz', q: /karsaz/i, ll: [24.8768, 67.0925], k: 'area' },
+  { n: 'National Stadium', q: /national stadium/i, ll: [24.8920, 67.0656], k: 'landmark' },
+  { n: 'Millennium Mall', q: /millennium mall/i, ll: [24.9005, 67.1125], k: 'mall' },
+  { n: 'Nipa Chowrangi', q: /nipa/i, ll: [24.9171, 67.0973], k: 'area' },
+  { n: 'University of Karachi', q: /university of karachi|karachi university/i, ll: [24.9416, 67.1209], k: 'landmark' },
+  { n: 'Lucky One Mall', q: /lucky one/i, ll: [24.9325, 67.0870], k: 'mall' },
+  { n: 'Jinnah International Airport', q: /jinnah international airport/i, ll: [24.9008, 67.1681], k: 'landmark' },
 ];
 const named = [...pois.filter((p) => p.n), ...places];
-const landmarks = CURATED.map((c) => {
+// a curated place only counts as found when it lies inside the map
+const inside = (x, z) => inBuilt(x, z);
+const landmarks = CURATED.filter((c) => inside(...proj(c.ll[0], c.ll[1]))).map((c) => {
   const [fx, fz] = proj(c.ll[0], c.ll[1]);
   let best = null, bd = 2500;
   for (const p of named) {
@@ -448,7 +504,10 @@ for (const l of landmarks) console.log(`  landmark ${l.n}: ${l.approx ? 'approx'
 // ---------- terrain per chunk ----------
 const CELLS = CHUNK / GRID;
 const allChunkKeys = new Set(chunks.keys());
-for (let cx = gx0 / CHUNK; cx < gx1 / CHUNK; cx++) for (let cz = gz0 / CHUNK; cz < gz1 / CHUNK; cz++) allChunkKeys.add(`${cx}_${cz}`);
+// terrain-only chunks over the built rectangles (not over districts still to come)
+for (let cx = gx0 / CHUNK; cx < gx1 / CHUNK; cx++)
+  for (let cz = gz0 / CHUNK; cz < gz1 / CHUNK; cz++)
+    if (inBuilt((cx + 0.5) * CHUNK, (cz + 0.5) * CHUNK, CHUNK * 0.5)) allChunkKeys.add(`${cx}_${cz}`);
 const chunkList = [];
 for (const key of allChunkKeys) {
   const [cx, cz] = key.split('_').map(Number);
@@ -487,6 +546,7 @@ const index = {
   chunkSize: CHUNK,
   grid: GRID,
   bounds: { minX: r1(bounds.minX), maxX: r1(bounds.maxX), minZ: r1(bounds.minZ), maxZ: r1(bounds.maxZ) },
+  districts: rects.map((r) => ({ id: r.id, n: r.n, minX: r1(r.minX), maxX: r1(r.maxX), minZ: r1(r.minZ), maxZ: r1(r.maxZ) })),
   nodes: nodes.flat(),
   roads,
   signals,
@@ -503,7 +563,7 @@ fs.writeFileSync(path.join(outDir, 'index.json'), JSON.stringify(index));
 // region registry for the game
 const regFile = path.resolve('public/map/regions.json');
 const reg = fs.existsSync(regFile) ? JSON.parse(fs.readFileSync(regFile, 'utf8')) : {};
-reg[regionId] = { name: region.name, bbox: region.bbox, path: `map/${regionId}/index.json` };
+reg[regionId] = { name: region.name, bbox: region.bbox, districts: areas.map((a) => a.id), path: `map/${regionId}/index.json` };
 fs.writeFileSync(regFile, JSON.stringify(reg, null, 2));
 
 const size = fs.readdirSync(outDir).reduce((s, f) => s + fs.statSync(path.join(outDir, f)).size, 0);

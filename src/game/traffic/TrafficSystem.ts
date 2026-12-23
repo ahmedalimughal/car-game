@@ -49,6 +49,21 @@ interface Agent {
   y: number;
   heading: number;
   wheelRot: number;
+  /** Smooth corner through the node ahead: curve starts nr1 before it and ends nr2 after it (0 = none). */
+  nr1: number;
+  nr2: number;
+  /** Corner just passed (still being driven): the previous edge's start node, offset and radii. pf < 0 = none. */
+  pf: number;
+  poff: number;
+  cr1: number;
+  cr2: number;
+  yawRate: number;
+  steer: number;
+  /** safe speed for the corner ahead (cornerV) and for the one being driven out of (curV) */
+  cornerV: number;
+  curV: number;
+  /** sideways speed while changing lanes (eases in and out) */
+  latV: number;
   active: boolean;
   aggressiveness: number;
   stopForSignal: boolean;
@@ -338,7 +353,7 @@ export class TrafficSystem {
       this.agents.push({
         id: i, kind, mesh, detail: mesh, lite, len: mesh.parts.length, width: mesh.parts.width, from: 0, to: 0, road: 0, s: 0, edgeLen: 1, speed: 0,
         desired: desiredBase * (0.85 + this.rng() * 0.35), lane: 0, laneOffset: 0, laneTarget: 0, next: null, turnSign: 0,
-        state: 'drive', stunTimer: 0, honkCooldown: 5 + this.rng() * 10, blockedTime: 0, x: 0, z: 0, y: 0, heading: 0, wheelRot: 0,
+        state: 'drive', stunTimer: 0, honkCooldown: 5 + this.rng() * 10, blockedTime: 0, x: 0, z: 0, y: 0, heading: 0, wheelRot: 0, nr1: 0, nr2: 0, pf: -1, poff: 0, cr1: 0, cr2: 0, yawRate: 0, steer: 0, cornerV: 99, curV: 99, latV: 0,
         active: false, aggressiveness: this.rng(), stopForSignal: false,
       });
     }
@@ -379,11 +394,14 @@ export class TrafficSystem {
       a.laneOffset = a.laneTarget = this.laneOffset(h.road, a.lane);
       a.speed = Math.min(a.desired, this.speedLimit(h.road)) * 0.7;
       a.next = null;
+      a.nr1 = a.nr2 = 0;
+      a.pf = -1;
+      a.latV = 0;
       a.state = 'drive';
       a.active = true;
       a.mesh.root.visible = true;
       a.blockedTime = 0;
-      this.place(a);
+      this.place(a, 0);
       return true;
     }
     return false;
@@ -426,20 +444,157 @@ export class TrafficSystem {
     return { to: opts[0].to, road: opts[0].road };
   }
 
-  private place(a: Agent) {
+  private laneRate(a: Agent) {
+    return Math.min(1.2, 0.1 + a.speed * 0.12);
+  }
+
+  /** Pick where to go at the node ahead, signal it, and size the corner curve. */
+  private planNext(a: Agent, distToNode: number) {
+    const net = this.net;
+    a.next = this.chooseNext(a);
+    if (!a.next) return;
+    const hx = net.nodeX[a.to] - net.nodeX[a.from], hz = net.nodeZ[a.to] - net.nodeZ[a.from];
+    const dx = net.nodeX[a.next.to] - net.nodeX[a.to], dz = net.nodeZ[a.next.to] - net.nodeZ[a.to];
+    const ang = Math.atan2(hx * dz - hz * dx, hx * dx + hz * dz);
+    a.turnSign = net.degree[a.to] >= 3 && Math.abs(ang) > 0.5 ? Math.sign(ang) : 0;
+    [a.nr1, a.nr2] = this.cornerRadii(a.from, a.to, a.next.to, a.road, a.next.road);
+    // never start a corner we are already past
+    if (distToNode < a.nr1) a.nr1 = a.nr2 = 0;
+    a.cornerV = this.cornerSpeed(a.from, a.to, a.next.to, a.road, a.next.road, a.laneOffset);
+    // look further along the road (curved roads, roundabouts are chains of short edges): brake early enough
+    // for any tighter bend within 40 m, at ~3 m/s²
+    let p = a.to, q = a.next.to, road = a.next.road;
+    let d = Math.hypot(net.nodeX[q] - net.nodeX[p], net.nodeZ[q] - net.nodeZ[p]);
+    for (let guard = 0; d < 40 && guard < 12; guard++) {
+      const opts = net.adj[q].filter((e) => e.to !== p && net.roads[e.road].t <= 7);
+      if (opts.length !== 1) break;
+      const c = opts[0];
+      const vc = this.cornerSpeed(p, q, c.to, road, c.road, a.laneOffset);
+      a.cornerV = Math.min(a.cornerV, Math.sqrt(vc * vc + 2 * 3 * d));
+      d += Math.hypot(net.nodeX[c.to] - net.nodeX[q], net.nodeZ[c.to] - net.nodeZ[q]);
+      p = q;
+      q = c.to;
+      road = c.road;
+    }
+  }
+
+  /** Safe speed through the corner a→b→c: radius = tangent length / tan(half the turn), ~4 m/s² sideways. */
+  private cornerSpeed(na: number, nb: number, nc: number, roadIn: number, roadOut: number, off: number) {
+    const net = this.net;
+    const hx = net.nodeX[nb] - net.nodeX[na], hz = net.nodeZ[nb] - net.nodeZ[na];
+    const dx = net.nodeX[nc] - net.nodeX[nb], dz = net.nodeZ[nc] - net.nodeZ[nb];
+    const turn = Math.abs(Math.atan2(hx * dz - hz * dx, hx * dx + hz * dz));
+    if (turn < 0.05) return 99;
+    const [r1, r2] = this.cornerRadii(na, nb, nc, roadIn, roadOut);
+    const r = Math.max(1, Math.min(r1 || 3, r2 || 3));
+    // the lane may sit on the inside of the bend (mini-roundabouts): take the tighter radius
+    const R = Math.max(1.5, r / Math.tan(Math.min(turn, 2.8) / 2) - Math.abs(off) * 0.8);
+    return Math.max(2.5, Math.sqrt(4 * R));
+  }
+
+  /** Lateral lane offset the agent will have on its next edge. */
+  private nextOffset(a: Agent) {
+    const n = a.next!;
+    if (n.road === a.road) return a.laneOffset;
+    const nr = this.net.roads[n.road];
+    const nl = nr.o ? nr.l : Math.max(1, Math.floor(nr.l / 2));
+    return this.laneOffset(n.road, Math.min(a.lane, nl - 1));
+  }
+
+  /** How far before / after node `b` the corner curve from edge a→b onto b→c reaches. */
+  private cornerRadii(a: number, b: number, c: number, roadIn: number, roadOut: number): [number, number] {
+    const net = this.net;
+    const l1 = Math.hypot(net.nodeX[b] - net.nodeX[a], net.nodeZ[b] - net.nodeZ[a]);
+    const l2 = Math.hypot(net.nodeX[c] - net.nodeX[b], net.nodeZ[c] - net.nodeZ[b]);
+    if (l1 < 0.5 || l2 < 0.5) return [0, 0];
+    const cos = ((net.nodeX[b] - net.nodeX[a]) * (net.nodeX[c] - net.nodeX[b]) + (net.nodeZ[b] - net.nodeZ[a]) * (net.nodeZ[c] - net.nodeZ[b])) / (l1 * l2);
+    // a real turn sweeps across the junction mouth (wider roads, wider sweep); a polyline bend only needs rounding
+    const w = Math.max(net.roads[roadIn].w, net.roads[roadOut].w);
+    const want = cos > 0.95 ? 5 : cos > 0.6 ? 7 + w * 0.25 : 5 + w * 0.55;
+    // up to half of each edge: on a chain of short edges (roundabouts, curved roads) consecutive curves then
+    // meet end to end and the car follows one continuous arc instead of arc-straight-arc wobbles
+    return [Math.min(want, l1 * 0.5), Math.min(want, l2 * 0.5)];
+  }
+
+  /**
+   * Point and tangent on the corner curve: a cubic Bezier from the incoming lane line (r1 before node b)
+   * to the outgoing lane line (r2 after it).
+   */
+  private cornerPoint(na: number, nb: number, nc: number, off1: number, off2: number, r1: number, r2: number, t: number, out: { x: number; z: number; tx: number; tz: number }) {
+    const net = this.net;
+    const bx = net.nodeX[nb], bz = net.nodeZ[nb];
+    let u1x = bx - net.nodeX[na], u1z = bz - net.nodeZ[na];
+    const l1 = Math.hypot(u1x, u1z) || 1;
+    u1x /= l1; u1z /= l1;
+    let u2x = net.nodeX[nc] - bx, u2z = net.nodeZ[nc] - bz;
+    const l2 = Math.hypot(u2x, u2z) || 1;
+    u2x /= l2; u2z /= l2;
+    // left normals (uz, -ux), lanes are offset to the left of travel
+    const a1x = bx + u1z * off1, a1z = bz - u1x * off1;
+    const a2x = bx + u2z * off2, a2z = bz - u2x * off2;
+    const p0x = a1x - u1x * r1, p0z = a1z - u1z * r1;
+    const p3x = a2x + u2x * r2, p3z = a2z + u2z * r2;
+    // cubic Bezier: leaves along the incoming lane and arrives along the outgoing one whatever the geometry
+    // (inside/outside lanes, tight angles, U-turns), so the heading never kinks where the curve meets a lane.
+    // Handle length that makes a circular arc for the turn angle: h = chord * (4/3)·tan(θ/4) / (2·sin(θ/2)).
+    const dot = Math.max(-1, Math.min(1, u1x * u2x + u1z * u2z));
+    const th = Math.acos(dot);
+    const chord = Math.hypot(p3x - p0x, p3z - p0z) || 0.01;
+    const h = chord * (th < 0.05 ? 1 / 3 : ((4 / 3) * Math.tan(th / 4)) / (2 * Math.sin(th / 2)));
+    const c1x = p0x + u1x * h, c1z = p0z + u1z * h;
+    const c2x = p3x - u2x * h, c2z = p3z - u2z * h;
+    const s = 1 - t;
+    const b0 = s * s * s, b1 = 3 * s * s * t, b2 = 3 * s * t * t, b3 = t * t * t;
+    out.x = b0 * p0x + b1 * c1x + b2 * c2x + b3 * p3x;
+    out.z = b0 * p0z + b1 * c1z + b2 * c2z + b3 * p3z;
+    out.tx = 3 * s * s * (c1x - p0x) + 6 * s * t * (c2x - c1x) + 3 * t * t * (p3x - c2x);
+    out.tz = 3 * s * s * (c1z - p0z) + 6 * s * t * (c2z - c1z) + 3 * t * t * (p3z - c2z);
+    const p2x = p3x, p2z = p3z;
+    // degenerate end (control point on top of an end point): fall back to the chord, never a zero tangent
+    if (out.tx * out.tx + out.tz * out.tz < 1e-4) {
+      out.tx = p2x - p0x;
+      out.tz = p2z - p0z;
+    }
+  }
+
+  private cp = { x: 0, z: 0, tx: 0, tz: 0 };
+
+  /** Position the agent on its edge (or corner curve) and turn it smoothly. dt = 0 snaps the heading. */
+  private place(a: Agent, dt: number) {
     const net = this.net;
     const t = a.s / a.edgeLen;
     const fx = net.nodeX[a.from], fz = net.nodeZ[a.from];
     const dx = net.nodeX[a.to] - fx, dz = net.nodeZ[a.to] - fz;
     const ux = dx / a.edgeLen, uz = dz / a.edgeLen;
-    // left normal = (uz, -ux)
-    a.x = fx + dx * t + uz * a.laneOffset;
-    a.z = fz + dz * t - ux * a.laneOffset;
-    const targetHeading = Math.atan2(ux, uz);
+    const toNode = a.edgeLen - a.s;
+    const cp = this.cp;
+    let tx = ux, tz = uz;
+    if (a.pf >= 0 && a.s < a.cr2) {
+      // finishing the corner we turned at the start of this edge
+      this.cornerPoint(a.pf, a.from, a.to, a.poff, a.laneOffset, a.cr1, a.cr2, (a.cr1 + a.s) / (a.cr1 + a.cr2), cp);
+      a.x = cp.x; a.z = cp.z; tx = cp.tx; tz = cp.tz;
+    } else if (a.next && a.nr1 > 0 && toNode < a.nr1) {
+      // entering the corner at the end of this edge
+      this.cornerPoint(a.from, a.to, a.next.to, a.laneOffset, this.nextOffset(a), a.nr1, a.nr2, (a.nr1 - toNode) / (a.nr1 + a.nr2), cp);
+      a.x = cp.x; a.z = cp.z; tx = cp.tx; tz = cp.tz;
+    } else {
+      if (a.pf >= 0) a.pf = -1;
+      // left normal = (uz, -ux)
+      a.x = fx + dx * t + uz * a.laneOffset;
+      a.z = fz + dz * t - ux * a.laneOffset;
+    }
+    // drifting across lanes (overtaking) angles the car slightly into the move
+    const lat = a.latV;
+    const tl = Math.hypot(tx, tz) || 1;
+    const sp = Math.max(a.speed, 2);
+    const hx = (tx / tl) * sp + uz * lat, hz = (tz / tl) * sp - ux * lat;
+    const targetHeading = Math.atan2(hx, hz);
     let dh = targetHeading - a.heading;
     while (dh > Math.PI) dh -= Math.PI * 2;
     while (dh < -Math.PI) dh += Math.PI * 2;
-    a.heading += dh * 0.25;
+    const turn = dt > 0 ? dh * Math.min(1, dt * 10) : dh;
+    a.heading += turn;
+    a.yawRate = dt > 0 ? turn / dt : 0;
     const ny = net.nodeY[a.from] + (net.nodeY[a.to] - net.nodeY[a.from]) * t;
     a.y = ny > 0.1 ? ny + 0.04 : this.world.groundHeight(a.x, a.z, ny + 0.5);
   }
@@ -511,8 +666,9 @@ export class TrafficSystem {
 
       // ---- IDM ----
       const limit = this.speedLimit(a.road);
-      const corner = a.next && distToNode < 25 && a.turnSign !== 0 ? 6.5 : 1e9;
-      const v0 = Math.max(2, Math.min(a.desired, limit * (0.9 + a.aggressiveness * 0.3), corner + distToNode * 0.35));
+      // corner ahead: the speed from which ~3 m/s² of braking reaches the corner speed at the node
+      const corner = Math.min(a.next ? Math.sqrt(a.cornerV * a.cornerV + 2 * 3 * Math.max(0, distToNode - a.nr1 * 0.5)) : 1e9, a.pf >= 0 ? a.curV : 1e9);
+      const v0 = Math.max(2, Math.min(a.desired, limit * (0.9 + a.aggressiveness * 0.3), corner));
       const aMax = a.kind === 'bus' || a.kind === 'truck' ? 1.0 : a.kind === 'bike' ? 2.6 : 1.8;
       const bComf = 3.0;
       const s0 = a.kind === 'bike' ? 1.2 : 2.0;
@@ -542,7 +698,11 @@ export class TrafficSystem {
       // ---- lane change / overtaking on multi-lane roads ----
       const r = net.roads[a.road];
       const lanesDir = r.o ? r.l : Math.max(1, Math.floor(r.l / 2));
-      if (lanesDir > 1 && gap < 25 && leaderSpeed < a.desired * 0.75 && !a.stopForSignal && Math.abs(a.laneOffset - a.laneTarget) < 0.05 && this.rng() < dt * 0.8) {
+      // no lane changes in or just before a corner: the curve's end lane must not move under the car
+      const inCorner = a.pf >= 0 || (!!a.next && a.nr1 > 0 && distToNode < a.nr1 + 15);
+      if (inCorner) {
+        /* keep the lane through the corner */
+      } else if (lanesDir > 1 && gap < 25 && leaderSpeed < a.desired * 0.75 && !a.stopForSignal && Math.abs(a.laneOffset - a.laneTarget) < 0.05 && this.rng() < dt * 0.8) {
         const newLane = a.lane + 1 < lanesDir ? a.lane + 1 : a.lane - 1;
         if (newLane >= 0) {
           const off = this.laneOffset(a.road, newLane);
@@ -562,30 +722,40 @@ export class TrafficSystem {
         a.lane--;
         a.laneTarget = this.laneOffset(a.road, a.lane);
       }
-      a.laneOffset += Math.sign(a.laneTarget - a.laneOffset) * Math.min(Math.abs(a.laneTarget - a.laneOffset), dt * 1.2);
+      // a car only drifts sideways as fast as it rolls forward (no sliding across lanes while crawling)
+      {
+        const diff = a.laneTarget - a.laneOffset;
+        // eases into the move and slows down as the new lane comes up (no sudden sideways jerk)
+        const want = Math.sign(diff) * Math.min(this.laneRate(a), Math.sqrt(2 * 0.8 * Math.abs(diff)));
+        a.latV += (want - a.latV) * Math.min(1, dt * 3);
+        const step = a.latV * dt;
+        if (Math.abs(diff) < 0.01 || (Math.sign(step) === Math.sign(diff) && Math.abs(step) >= Math.abs(diff))) {
+          a.laneOffset = a.laneTarget;
+          a.latV = 0;
+        } else a.laneOffset += step;
+      }
 
       // ---- advance along the graph ----
       a.s += a.speed * dt;
-      if (!a.next && distToNode < 40) {
-        a.next = this.chooseNext(a);
-        if (a.next) {
-          const hx = net.nodeX[a.to] - net.nodeX[a.from], hz = net.nodeZ[a.to] - net.nodeZ[a.from];
-          const dx = net.nodeX[a.next.to] - net.nodeX[a.to], dz = net.nodeZ[a.next.to] - net.nodeZ[a.to];
-          const cross = hx * dz - hz * dx;
-          const dot = hx * dx + hz * dz;
-          const ang = Math.atan2(cross, dot);
-          a.turnSign = net.degree[a.to] >= 3 && Math.abs(ang) > 0.5 ? Math.sign(ang) : 0;
-        }
-      }
+      if (!a.next && distToNode < 40) this.planNext(a, distToNode);
       let guard = 0;
       while (a.s >= a.edgeLen && guard++ < 4) {
         a.s -= a.edgeLen;
+        const curved = !!a.next && a.nr1 > 0;
         const nxt = a.next ?? this.chooseNext(a);
         if (!nxt) {
           a.active = false;
           a.mesh.root.visible = false;
           break;
         }
+        // hand the corner over to the new edge so the curve continues past the node
+        a.pf = curved ? a.from : -1;
+        a.poff = a.laneOffset;
+        a.cr1 = a.nr1;
+        a.cr2 = a.nr2;
+        a.curV = curved ? a.cornerV : 99;
+        a.cornerV = 99;
+        a.nr1 = a.nr2 = 0;
         a.from = a.to;
         a.to = nxt.to;
         if (nxt.road !== a.road) {
@@ -594,13 +764,19 @@ export class TrafficSystem {
           const nl = nr.o ? nr.l : Math.max(1, Math.floor(nr.l / 2));
           a.lane = Math.min(a.lane, nl - 1);
           a.laneTarget = this.laneOffset(a.road, a.lane);
+          if (curved) {
+            a.laneOffset = a.laneTarget; // the curve already ended in the new lane
+            a.latV = 0;
+          }
         }
         a.edgeLen = Math.hypot(net.nodeX[a.to] - net.nodeX[a.from], net.nodeZ[a.to] - net.nodeZ[a.from]) || 1;
         a.next = null;
         a.turnSign = 0;
+        // plan the next corner straight away: on short edges a frame late means a corner taken without a curve
+        if (a.edgeLen - a.s < 40) this.planNext(a, a.edgeLen - a.s);
       }
       if (!a.active) continue;
-      this.place(a);
+      this.place(a, dt);
 
       // ---- visuals ----
       if (a.lite) {
@@ -619,7 +795,10 @@ export class TrafficSystem {
       a.wheelRot += (a.speed / 0.3) * dt;
       for (const sp of m.wheelSpinners) sp.rotation.x = a.wheelRot;
       if (a.mesh.wheelPivots.length) {
-        const steer = a.turnSign && distToNode < 15 ? -a.turnSign * 0.35 : 0;
+        // front wheels follow the real turn rate (bicycle model: angle ≈ yaw rate × wheelbase / speed)
+        const want = Math.max(-0.55, Math.min(0.55, (a.yawRate * a.len * 0.6) / Math.max(a.speed, 1.5)));
+        a.steer += (want - a.steer) * Math.min(1, dt * 8);
+        const steer = a.steer;
         for (let i = 0; i < m.wheelPivots.length; i++) if (m.parts.wheels[i].front) m.wheelPivots[i].rotation.y = steer;
       }
       m.body.rotation.x = Math.max(-0.04, Math.min(0.04, -acc * 0.006));
@@ -665,6 +844,27 @@ export class TrafficSystem {
       if (!best || ahead < best.dist) best = { state: this.signalState(c, heading), dist: ahead };
     }
     return best;
+  }
+
+  /** Push a person (circle at x, z) out of the AI cars; writes the corrected position to `out`. */
+  pushPerson(x: number, z: number, r: number, y: number, out: { x: number; z: number }) {
+    out.x = x;
+    out.z = z;
+    for (const a of this.agents) {
+      if (!a.active || Math.abs(a.y - y) > 2 || Math.abs(a.x - x) > 8 || Math.abs(a.z - z) > 8) continue;
+      const n = a.len > 5 ? 4 : a.len > 3 ? 3 : 2;
+      const rA = a.width * 0.5;
+      const fx = Math.sin(a.heading), fz = Math.cos(a.heading);
+      for (let i = 0; i < n; i++) {
+        const off = -a.len / 2 + rA + ((a.len - 2 * rA) * i) / (n - 1);
+        const dx = out.x - (a.x + fx * off), dz = out.z - (a.z + fz * off);
+        const d = Math.hypot(dx, dz);
+        if (d < r + rA && d > 1e-4) {
+          out.x += (dx / d) * (r + rA - d);
+          out.z += (dz / d) * (r + rA - d);
+        }
+      }
+    }
   }
 
   /** Resolve collisions between the player (circles) and AI vehicles. Returns contacts. */

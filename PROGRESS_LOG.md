@@ -71,6 +71,40 @@ npm run build        # production build (tsc + vite)
 - FPS (Intel UHD 730, frame rok kar naapa): Low par log ~0.6–1.7 ms/frame lete hain (~120 → ~105 FPS); High par farq noise ke andar.
 - Baqi: kapre Western hain (pack mein American police, "Los Santos" shirt waghera); Karachi ke liye shalwar kameez/dupatta wale models baad mein add karne hain. Chehre 256 px atlas mein thore dhundle.
 
+### Poora Karachi map (23 Dec 2026)
+- Naya region `karachi` (scripts/regions.mjs): ek seamless map, 7 districts — dha-clifton, shahrah-e-faisal, saddar, gulshan, north-nazimabad, korangi, keamari (~22 × 20 km). Game `karachi` load karta hai agar `public/map/karachi` ho, warna `dha-clifton`.
+- Public Overpass servers overloaded the (502/504), is liye naya `scripts/osm-extract.mjs` (`npm run map:extract -- data/osm/pakistan-latest.osm.pbf karachi`): Geofabrik ki Pakistan file (159 MB, `data/osm/`, git-ignored) se har district ka raw data 11 s mein. Phir `npm run map:build -- karachi` (6 s). `osm-pbf-parser` devDependency.
+- `fetch-osm.mjs` ab district-wise, chhote tiles, 4 mirrors, `--build` se har district ke baad rebuild. `build-map.mjs` sirf finished districts (done.json) leta hai; DHA-Clifton zaroori.
+- Result: 45.5k roads, 168k nodes, 106k buildings, 199 signals, 11.5k POIs, 2870 chunks (21 MB) + index 8.9 MB. Naye landmarks: Mazar-e-Quaid, Empress Market, Frere Hall, Merewether Tower, Port Grand, Karsaz, Millennium Mall, Lucky One Mall (OSM match), Tariq Road / Hill Park / National Stadium / Airport waghera approximate.
+- Perf fix: global areas (bade parks) ke darakht poore shehar par ek InstancedMesh the, kabhi cull nahi hote the → 400 m tiles + wahi vegetation LOD. Teen Talwar par 26 → 33–35 FPS (High, UHD 730); 8 teleports ke baad bhi heap ~420–455 MB (GC ke baad), koi leak nahi. Load ~12–15 s (zyadatar shader compile + car models).
+- Location menu: "Not in this build" sirf map se bahar wale areas (Malir, Landhi, Orangi...). Overview map raster ~8 MP tak cap.
+- Baqi: `public/map/dha-clifton` (5 MB) ab fallback hai, hataya ja sakta hai. dist ~95 MB (car models ~40 MB) — Vercel ke liye car models halke karna behtar.
+
+### Player ka mocap character (23 Dec 2026)
+- Quaternius Universal Animation Library (CC0) lagayi. Naya `scripts/add-rig.mjs` (`npm run people:rig -- <npc pack.glb> <UAL1_Standard.glb>`): har NPC par library ka 65-bone skeleton fit (height, baazu ki line, taangon ka faasla), skin weights body ke hisse se (baazu/taang/dhad, joints par blend). Output `public/models/people/rig/`: `anims.glb` (198 KB: idle, walk, jog, sprint, jump), `npc01..20.glb` (~7000 tris, apna 1024 texture, 160–350 KB), `rig.json`.
+- `src/game/player/rig.ts` load karta hai; `OnFoot.ts` mein AnimationMixer: walk↔jog speed se blend, ek hi cycle distance se aage barhta hai (paon nahi phisalte), dono loops left-foot-forward par synced. Idle ka wide "ready stance" 60% seedha kiya (`relaxStance`). WALK 1.35 m/s, RUN 5.4 m/s.
+- Jump: Space (handbrake key) / gamepad X, ~0.65 m, hawa mein Jump_Loop, utarne par Jump_Land; ledge par jump karke chadh sakta hai; 0.5 m se zyada oonchai se girna = fall.
+- Rig na mile to purana shader-walk fallback. Street NPCs abhi bhi shader walk par hain (sainkron skinned meshes mehnge).
+- Credits mein "Animations" row, README mein section.
+
+### Chaal realistic (23 Dec 2026)
+- NPC pack mein rig/animation nahi hai, is liye walk vertex shader mein hi hai (`people.ts` `patchWalk`): ab kohni (elbow) mudti hai, ghutna (knee) swing ke waqt zyada mudta hai, kandhe/kamar ka twist, torso ka lean, idle par saans (breathing).
+- Run mode (instance matrix `[11]` = run 0..1): lambe qadam, arms 90° mude, aage jhukna, pair peeche kick. `[15]` = 1 + breath*0.5.
+- `OnFoot.ts`: run blend speed se (2→4.2 m/s), stride 1.45→2.9 m, walk mein hip drop + side sway, run mein bounce, turn par halka bank; rukne par qadam poora karke paon jodta hai.
+- Asli mocap ke liye: Quaternius Universal Animation Library (CC0) — rigged character chahiye, user ko itch.io se download karna hoga.
+
+### Paidal character (23 Dec 2026) — basic version ho gaya
+- Naya `src/game/player/OnFoot.ts`: player ka apna character (people pack ke 20 models mein se, pause menu → Game → Character). WASD camera ke hisaab se chalna (1.6 m/s), Shift se bhaagna (5.4 m/s, lambi stride, aage jhukna), kerb par chadhna, buildings/poles/trees/cars se takkar (deewar ke saath phisalta hai), samundar mein nahi jata.
+- F: car ruki ho (< 9 km/h) to driver ke darwaze (RHD, daayan) se utarna; jagah na ho to doosri taraf/peeche/aage. Car handbrake par khari rehti hai, engine band. Car ke paas F se wapas baithna. Petrol pump par F pehle refuel karta hai (agar kuch lena ho).
+- Camera: over-the-shoulder third person (`CameraRig.updateFoot`), mouse se ghoomta hai, wheel se door/qareeb, deewar se andar aata hai, 1.5 s mouse na hile to chalne ki taraf ghoom jata hai.
+- Traffic paidal player ke liye rukta hai; minimap par khari car ka safed nishan; HUD par speedometer chhup jata hai, "Get in" prompt aata hai.
+- Abhi nahi: traffic ki gaari cheen-na, darwaza kholne ki animation, koodna, NPCs se baat.
+
+### Raat, traffic turning, cursor (23 Dec 2026) — ho gaya
+- **Raat**: Low par streetlamps ki real lights 0 hoti hain, is liye sadak kaali thi. Ab har lamp ke neeche ek instanced "light pool" (additive glow disc, 1 draw call, 200 tak; jin lamps par real light hai unhein chhor kar). Raat ko asphalt ka rang 2.3x (`World.setNight`), hemi fill zyada aur kam neela, headlights lambi/chauri.
+- **Traffic turning**: gaariyan pehle seedhi lines par chalti thin aur node par jump/jhatke se murti thin. Ab har node par cubic Bezier curve (lane se lane), curve agli edge tak chalti hai (`pf/cr1/cr2`), curve mein lane change band, lane change aahista shuru/khatam (`latV`), corner ki tezi se speed (40 m aage tak dekh kar brake), pahiye asal yaw rate se murte hain. Test: 1200 frames mein position jump max 3.4 m → ~0 (noise), heading spike 214 → ~8 rad/s.
+- **Cursor**: gameplay mein cursor chhupa (`body.playing`), click par pointer lock (mouse se look around), Esc lock chhorta hai aur pause menu kholta hai.
+
 ### Pedestrians ka chalna (22 Dec 2026) — ho gaya
 - Naya `src/game/traffic/pedestrians.ts` (`FootpathNav`): log bilkul usi footpath geometry par chalte hain jo ChunkBuilder banata hai (mitred edges, kerb se fixed doori).
 - Junction par: corner ke footpath se mur kar agli sadak par (~40%), junction ke munh par seedha sadak paar (~45%, kerb se utar kar/chadh kar, traffic rukta hai), ya wapas. Seedhi chalti sadak par aage, dead end par wapas.

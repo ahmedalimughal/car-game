@@ -4,6 +4,7 @@ import { formatPKR } from '../game/state/save';
 import { vehicleById } from '../game/vehicle/catalog';
 import { loadCarManifest, type CarModelEntry } from '../game/vehicle/carModels';
 import { loadPeopleManifest, type PeopleManifest } from '../game/world/people';
+import { loadRigManifest, type RigManifest } from '../game/player/rig';
 import type { MapIndex } from '../game/world/MapData';
 import type { Screen } from '../App';
 import { Btn, Confirm, Legend, MenuList, useLayer } from './kit';
@@ -105,9 +106,11 @@ function Credits({ onClose }: { onClose(): void }) {
   // 3D car models and their authors (CC-BY and similar licences require this attribution)
   const [models, setModels] = useState<[string, CarModelEntry][]>([]);
   const [people, setPeople] = useState<PeopleManifest | null>(null);
+  const [rig, setRig] = useState<RigManifest | null>(null);
   useEffect(() => {
     loadCarManifest().then((m) => setModels(Object.entries(m).filter(([, e]) => e.file)));
     loadPeopleManifest().then(setPeople);
+    loadRigManifest().then(setRig);
   }, []);
   return (
     <div className="modal-wrap" onClick={onClose}>
@@ -144,6 +147,21 @@ function Credits({ onClose }: { onClose(): void }) {
               )}
             </span>
           </div>
+          {rig && (
+            <div>
+              <span>Animations</span>
+              <span>
+                {rig.source ? (
+                  <a href={rig.source} target="_blank" rel="noreferrer">
+                    {rig.credit ?? 'Animation library'}
+                  </a>
+                ) : (
+                  rig.credit ?? 'Animation library'
+                )}
+                {rig.licence ? ` · ${rig.licence}` : ''}
+              </span>
+            </div>
+          )}
           <div><span>Audio</span><span>Synthesised in real time (Web Audio)</span></div>
           <div><span>Fonts</span><span>System fonts (Bahnschrift / Segoe UI)</span></div>
         </div>

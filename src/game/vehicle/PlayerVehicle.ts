@@ -39,7 +39,7 @@ export class PlayerVehicle {
     // headlights (real spot lights)
     const p = this.mesh.parts;
     for (const sx of [-1, 1]) {
-      const l = new THREE.SpotLight(custom.headlight === 'ice' ? '#d6e8ff' : custom.headlight === 'white' ? '#f2f6ff' : '#fff0d6', 0, 95, 0.55, 0.45, 1.1);
+      const l = new THREE.SpotLight(custom.headlight === 'ice' ? '#d6e8ff' : custom.headlight === 'white' ? '#f2f6ff' : '#fff0d6', 0, 120, 0.62, 0.5, 1.0);
       l.position.set(sx * p.headlightX, p.headlightY, p.headlightZ);
       // aimed low and far, like dipped beams: lights the road ahead rather than a pool in front of the bumper
       l.target.position.set(sx * p.headlightX * 0.6, 0, p.headlightZ + 38);
@@ -226,7 +226,7 @@ export class PlayerVehicle {
     mats.tail.emissiveIntensity = braking ? 3.2 : this.headlightsOn ? 1.0 : 0.05;
     mats.tail.emissive.set(reversing && !braking ? '#ffffff' : '#ff1a10');
     mats.head.emissiveIntensity = this.headlightsOn ? 3.5 : 0.0;
-    const lightIntensity = this.headlightsOn ? 50 + nightFactor * 130 : 0;
+    const lightIntensity = this.headlightsOn ? 60 + nightFactor * 220 : 0;
     for (const l of this.headlights) {
       l.intensity = lightIntensity;
       l.visible = this.headlightsOn;

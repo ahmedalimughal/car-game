@@ -1,0 +1,157 @@
+{
+  "anims": "anims.glb",
+  "credit": "Universal Animation Library by Quaternius",
+  "licence": "CC0-1.0",
+  "source": "https://quaternius.com/packs/universalanimationlibrary.html",
+  "clips": {
+    "idle": {
+      "clip": "Idle_Loop"
+    },
+    "walk": {
+      "clip": "Walk_Loop",
+      "speed": 0.975,
+      "stride": 1.3
+    },
+    "jog": {
+      "clip": "Jog_Fwd_Loop",
+      "speed": 5.357,
+      "stride": 5
+    },
+    "sprint": {
+      "clip": "Sprint_Loop",
+      "speed": 8.25,
+      "stride": 5.5
+    },
+    "jumpStart": {
+      "clip": "Jump_Start"
+    },
+    "jumpLoop": {
+      "clip": "Jump_Loop"
+    },
+    "jumpLand": {
+      "clip": "Jump_Land"
+    }
+  },
+  "characters": [
+    {
+      "name": "npc01",
+      "file": "npc01.glb",
+      "height": 1.8,
+      "scale": 0.9844
+    },
+    {
+      "name": "npc02",
+      "file": "npc02.glb",
+      "height": 1.815,
+      "scale": 0.9925
+    },
+    {
+      "name": "npc03",
+      "file": "npc03.glb",
+      "height": 1.798,
+      "scale": 0.9829
+    },
+    {
+      "name": "npc04",
+      "file": "npc04.glb",
+      "height": 1.82,
+      "scale": 0.995
+    },
+    {
+      "name": "npc05",
+      "file": "npc05.glb",
+      "height": 1.751,
+      "scale": 0.9574
+    },
+    {
+      "name": "npc06",
+      "file": "npc06.glb",
+      "height": 1.7,
+      "scale": 0.9294
+    },
+    {
+      "name": "npc07",
+      "file": "npc07.glb",
+      "height": 1.717,
+      "scale": 0.939
+    },
+    {
+      "name": "npc08",
+      "file": "npc08.glb",
+      "height": 1.71,
+      "scale": 0.9348
+    },
+    {
+      "name": "npc09",
+      "file": "npc09.glb",
+      "height": 1.796,
+      "scale": 0.9824
+    },
+    {
+      "name": "npc10",
+      "file": "npc10.glb",
+      "height": 1.796,
+      "scale": 0.9824
+    },
+    {
+      "name": "npc11",
+      "file": "npc11.glb",
+      "height": 1.796,
+      "scale": 0.9824
+    },
+    {
+      "name": "npc12",
+      "file": "npc12.glb",
+      "height": 1.796,
+      "scale": 0.9824
+    },
+    {
+      "name": "npc13",
+      "file": "npc13.glb",
+      "height": 1.796,
+      "scale": 0.9824
+    },
+    {
+      "name": "npc14",
+      "file": "npc14.glb",
+      "height": 1.796,
+      "scale": 0.9824
+    },
+    {
+      "name": "npc15",
+      "file": "npc15.glb",
+      "height": 1.795,
+      "scale": 0.9818
+    },
+    {
+      "name": "npc16",
+      "file": "npc16.glb",
+      "height": 1.797,
+      "scale": 0.9825
+    },
+    {
+      "name": "npc17",
+      "file": "npc17.glb",
+      "height": 1.796,
+      "scale": 0.9824
+    },
+    {
+      "name": "npc18",
+      "file": "npc18.glb",
+      "height": 1.796,
+      "scale": 0.9824
+    },
+    {
+      "name": "npc19",
+      "file": "npc19.glb",
+      "height": 1.797,
+      "scale": 0.9824
+    },
+    {
+      "name": "npc20",
+      "file": "npc20.glb",
+      "height": 1.697,
+      "scale": 0.9278
+    }
+  ]
+}

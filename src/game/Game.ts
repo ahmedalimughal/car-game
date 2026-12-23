@@ -8,6 +8,7 @@ import { vehicleById, VEHICLES, type BodyType } from './vehicle/catalog';
 import { preloadCarModels } from './vehicle/carModels';
 import { loadPeopleModels } from './world/people';
 import { CameraRig, CAMERA_LABEL, type CameraMode } from './camera/CameraRig';
+import { OnFoot } from './player/OnFoot';
 import { Input } from './input/Input';
 import { AudioEngine } from './audio/AudioEngine';
 import { Navigator, type NavInfo } from './nav/Navigator';
@@ -113,6 +114,8 @@ export interface HudState {
   result: MissionResult | null;
   inWater: boolean;
   speedLimit: number;
+  /** the player is out of the car, walking */
+  onFoot: boolean;
 }
 
 export interface GameOptions {
@@ -141,6 +144,10 @@ export class Game {
   env!: Environment;
   traffic!: TrafficSystem;
   player!: PlayerVehicle;
+  /** the player's own character, shown while walking */
+  foot!: OnFoot;
+  /** out of the car, on foot */
+  walking = false;
   rig!: CameraRig;
   input = new Input();
   audio = new AudioEngine();
@@ -189,7 +196,7 @@ export class Game {
       ready: false, loadingText: 'Loading Karachi…', loadProgress: 0, loadError: null, speed: 0, rpm: 0, redline: 6000, gear: 'N', automatic: true,
       fuel: 1, fuelLitres: 0, health: 100, money: opts.save.money, moneyDelta: null, road: '', area: '', location: null, time: '', phase: '',
       weather: 'sunny', weatherLabel: '', camera: 'Chase', cameraMode: 'chase', vehicle: { name: '', cls: '' }, nav: null, mission: null,
-      missionIntro: null, signal: null, toasts: [], indicator: 'off', blink: false, headlights: false, fps: 0, paused: false, mapOpen: false,
+      missionIntro: null, signal: null, toasts: [], indicator: 'off', blink: false, headlights: false, fps: 0, paused: false, mapOpen: false, onFoot: false,
       prompts: [], help: null, failure: null, result: null, inWater: false, speedLimit: 0,
     });
     this.resizeObs = new ResizeObserver(() => this.resize());
@@ -256,6 +263,7 @@ export class Game {
     await nextFrame();
 
     this.spawnPlayer(spawn);
+    this.foot = new OnFoot(this.scene, this.save.character ?? 0, this.quality >= 1);
     this.rig = new CameraRig(this.camera, r.domElement);
     this.traffic = new TrafficSystem(this.scene, this.world, q);
     this.traffic.density = this.save.settings.trafficDensity;
@@ -339,7 +347,69 @@ export class Game {
     return { x: ax + (bx - ax) * t + uz * lane, z: az + (bz - az) * t - ux * lane, heading };
   }
 
+  /** Where the player is: the car, or the person walking. */
+  get focus() {
+    if (this.walking) return { x: this.foot.x, y: this.foot.y, z: this.foot.z, heading: this.foot.heading, speed: this.foot.speed };
+    const p = this.player.physics;
+    return { x: p.x, y: p.y, z: p.z, heading: p.heading, speed: p.speed };
+  }
+
+  /** Spots beside the car where the driver can step out: driver's door first (right-hand drive), then round it. */
+  private doorSpots() {
+    const p = this.player.physics, spec = this.player.spec;
+    const seat = this.player.mesh.parts.driverSeat;
+    const side = seat.x === 0 ? -1 : Math.sign(seat.x);
+    const c = Math.cos(p.heading), s = Math.sin(p.heading);
+    // local (x across, z forward) → world, matching the car's rotation.y = heading
+    const at = (lx: number, lz: number) => ({ x: p.x + lx * c + lz * s, z: p.z - lx * s + lz * c, lx });
+    const w = spec.width / 2 + 0.5;
+    return [at(side * w, seat.z), at(-side * w, seat.z), at(0, -spec.length / 2 - 0.6), at(0, spec.length / 2 + 0.6), at(side * w, seat.z - 1.2), at(-side * w, seat.z - 1.2)];
+  }
+
+  /** Close enough to the car to get in? */
+  nearCar() {
+    if (!this.walking) return false;
+    const p = this.player.physics;
+    return Math.hypot(this.foot.x - p.x, this.foot.z - p.z) < this.player.spec.length / 2 + 1.4 && Math.abs(this.foot.y - p.y) < 2;
+  }
+
+  /** Get out of the car (it must be almost stopped) next to the driver's door. */
+  exitCar() {
+    if (this.walking) return;
+    const p = this.player.physics;
+    if (Math.abs(p.speed) > 2.5) return this.notify('Slow down to get out', 'info');
+    if (this.player.inWater) return this.notify("You can't get out in the water", 'bad');
+    const spot = this.doorSpots().find((s) => OnFoot.clear(this.world, s.x, s.z));
+    if (!spot) return this.notify('No room to open a door here', 'info');
+    this.walking = true;
+    p.engineOn = false;
+    p.u = p.v = 0;
+    this.player.indicator = 'off';
+    // step away from the car, facing outwards
+    this.foot.spawn(spot.x, spot.z, p.heading + (spot.lx > 0 ? Math.PI / 2 : spot.lx < 0 ? -Math.PI / 2 : 0), this.world);
+    this.rig.beginFoot(p.heading);
+    this.store.set({ onFoot: true, prompts: [] });
+  }
+
+  /** Back behind the wheel. `force` skips the distance check (teleports, car changes). */
+  enterCar(force = false) {
+    if (!this.walking) return;
+    if (!force && !this.nearCar()) return;
+    this.walking = false;
+    this.foot.hide();
+    const p = this.player.physics;
+    p.engineOn = p.fuel > 0 && p.health > 0 && !this.player.inWater;
+    this.rig.endFoot();
+    this.store.set({ onFoot: false, prompts: [] });
+  }
+
+  setCharacter(i: number) {
+    this.save.character = i;
+    this.foot?.setCharacter(i);
+  }
+
   private spawnPlayer(spawn: { x: number; z: number; heading: number }) {
+    if (this.walking) this.enterCar(true);
     const carId = this.save.selectedCar;
     const spec = vehicleById(carId);
     const owned = this.save.owned[carId];
@@ -663,6 +733,7 @@ export class Game {
   }
 
   teleport(x: number, z: number) {
+    if (this.walking) this.enterCar(true);
     const s = this.snapToRoad(x, z);
     this.world.update(s.x, s.z, true);
     this.player.physics.place(s.x, s.z, s.heading, this.world.groundHeight(s.x, s.z, 50));
@@ -719,6 +790,8 @@ export class Game {
     const acts = this.input.consume();
     const p = this.player.physics;
     for (const a of acts) {
+      // on foot only the map, pause, lights and getting back in mean anything
+      if (this.walking && a !== 'map' && a !== 'pause' && a !== 'interact' && a !== 'lights') continue;
       switch (a) {
         case 'camera':
           this.rig.next();
@@ -751,10 +824,12 @@ export class Game {
           this.notify(p.automatic ? 'Automatic transmission' : `Manual transmission — ${this.keyFor('shiftUp')} / ${this.keyFor('shiftDown')} to shift`, 'info');
           break;
         case 'interact':
-          if (this.nearbyFuel() && p.speed < 1) {
+          // F: at a petrol pump with something to buy it refuels; otherwise it gets you out / back in
+          if (this.walking) this.enterCar();
+          else if (this.nearbyFuel() && p.speed < 1 && (this.player.spec.tank - p.fuel >= 0.5 || p.health < 99)) {
             this.refuel();
             if (p.health < 99) this.repair();
-          }
+          } else this.exitCar();
           break;
       }
       if (a === 'map' || a === 'pause') break;
@@ -797,14 +872,44 @@ export class Game {
       this.player.indicator = 'off';
       this.indicatorTurned = false;
     }
-    this.player.update(dt, { ...raw, shiftUp: acts.has('shiftUp'), shiftDown: acts.has('shiftDown') }, this.world, this.traffic, this.save.settings.steeringSensitivity, this.env.nightFactor);
-    this.world.update(p.x, p.z);
-    this.traffic.update(dt, { x: p.x, z: p.z, y: p.y, heading: p.heading, speed: p.speed, length: this.player.spec.length, width: this.player.spec.width }, this.env.nightFactor);
-    this.nav.update(dt, p.x, p.z, p.heading);
+    const walking = this.walking;
+    // a parked car: no throttle, handbrake on
+    const drive = walking ? { throttle: 0, brake: 0, steer: 0, handbrake: true } : raw;
+    this.player.update(dt, { ...drive, shiftUp: !walking && acts.has('shiftUp'), shiftDown: !walking && acts.has('shiftDown') }, this.world, this.traffic, this.save.settings.steeringSensitivity, this.env.nightFactor);
+    if (walking) {
+      const car = this.player;
+      this.foot.update(dt, this.input.readFoot(), this.rig.footYaw, this.world, (x, z, r, y, out) => {
+        // the parked car is solid
+        out.x = x;
+        out.z = z;
+        if (Math.abs(y - car.physics.y) < 2)
+          for (const c of car.circles()) {
+            const dx = out.x - c.x, dz = out.z - c.z;
+            const d = Math.hypot(dx, dz);
+            if (d < c.r + r && d > 1e-4) {
+              out.x += (dx / d) * (c.r + r - d);
+              out.z += (dz / d) * (c.r + r - d);
+            }
+          }
+        this.traffic.pushPerson(out.x, out.z, r, y, out);
+      });
+    }
+    const f = this.focus;
+    this.world.update(f.x, f.z);
+    // traffic reacts to the player: a car to follow, or a person to stop for
+    this.traffic.update(
+      dt,
+      walking
+        ? { x: f.x, z: f.z, y: f.y, heading: f.heading, speed: f.speed, length: 0.6, width: 0.6 }
+        : { x: p.x, z: p.z, y: p.y, heading: p.heading, speed: p.speed, length: this.player.spec.length, width: this.player.spec.width },
+      this.env.nightFactor,
+    );
+    this.nav.update(dt, f.x, f.z, f.heading);
     this.missions.update(dt, this.player, this.player.indicator);
     this.rig.lookBack = this.input.lookBack;
-    this.rig.update(dt, this.player, this.world);
-    this.env.update(dt, new THREE.Vector3(p.x, p.y, p.z), this.camera, this.world);
+    if (walking) this.rig.updateFoot(dt, f, this.world);
+    else this.rig.update(dt, this.player, this.world);
+    this.env.update(dt, new THREE.Vector3(f.x, f.y, f.z), this.camera, this.world);
     if (this.env.nightFactor > 0.6 && !this.player.headlightsOn && !this.autoLightsDone) {
       this.player.headlightsOn = true;
       this.autoLightsDone = true;
@@ -812,11 +917,11 @@ export class Game {
     if (this.env.nightFactor < 0.3) this.autoLightsDone = false;
 
     // audio
-    this.audio.setPlayerHorn(this.input.hornHeld);
-    const sd = this.world.terrainSd(p.x, p.z);
+    this.audio.setPlayerHorn(!walking && this.input.hornHeld);
+    const sd = this.world.terrainSd(f.x, f.z);
     this.audio.update(dt, {
       rpm: p.rpm, throttle: p.throttleApplied, speed: p.speed, skid: p.skid, gear: p.gear, engineOn: p.engineOn && p.fuel > 0,
-      interior: this.rig.mode === 'cockpit', rain: this.env.rainAmount, seaDist: Math.max(0, sd), night: this.env.nightFactor,
+      interior: !walking && this.rig.mode === 'cockpit', rain: this.env.rainAmount, seaDist: Math.max(0, sd), night: this.env.nightFactor,
     });
 
     // fuel warnings
@@ -829,10 +934,10 @@ export class Game {
     this.save.stats.playSeconds += dt;
     const kmh = Math.abs(p.kmh);
     if (kmh > this.save.stats.topSpeed) this.save.stats.topSpeed = kmh;
-    if (kmh > 3) this.driveTime += dt;
+    if (kmh > 3 && !walking) this.driveTime += dt;
 
     // rear-view mirror (cockpit only, high quality)
-    if (this.rig.mode === 'cockpit' && this.save.settings.mirrors && this.quality >= 2 && ++this.mirrorFrame % 2 === 0) {
+    if (!walking && this.rig.mode === 'cockpit' && this.save.settings.mirrors && this.quality >= 2 && ++this.mirrorFrame % 2 === 0) {
       const cp = this.player.cockpit;
       cp.mirrorMesh.visible = false;
       this.renderer.setRenderTarget(cp.mirrorTarget);
@@ -876,6 +981,10 @@ export class Game {
       card = { id: 'map', title: 'Set a waypoint', text: 'Open the map and click anywhere to plan a GPS route on real Karachi roads.', keys: [k('map')] };
     else if (this.driveTime > 50 && !s.seenTips.includes('indicators'))
       card = { id: 'indicators', title: 'Indicators', text: 'Signal before you turn. Indicators cancel themselves after the turn.', keys: [k('indicatorLeft'), k('indicatorRight'), k('hazard')] };
+    else if (this.driveTime > 35 && p.speed < 1 && !this.walking && !s.seenTips.includes('onfoot'))
+      card = { id: 'onfoot', title: 'Get out and walk', text: `Stopped? Step out with ${k('interact')}. Walk with ${k('accelerate')}${k('steerLeft')}${k('brake')}${k('steerRight')}, Shift to run, mouse to look. ${k('interact')} next to the car gets you back in.`, keys: [k('interact'), 'Shift'] };
+    else if (this.walking && !s.seenTips.includes('walk'))
+      card = { id: 'walk', title: 'On foot', text: `Walk with ${k('accelerate')}${k('steerLeft')}${k('brake')}${k('steerRight')}, hold Shift to run, ${k('handbrake')} to jump, move the mouse to look around. Go back to your car and press ${k('interact')} to drive.`, keys: [k('accelerate'), 'Shift', k('handbrake'), k('interact')] };
     else if (this.driveTime > 80 && !s.seenTips.includes('camera'))
       card = { id: 'camera', title: 'Camera', text: 'Cycle chase, cockpit, bonnet, cinematic and orbit views. Drag the mouse to look around.', keys: [k('camera'), k('lookBack')] };
     else if (p.fuel / this.player.spec.tank < 0.2 && !s.seenTips.includes('fuel'))
@@ -928,21 +1037,24 @@ export class Game {
   private publishHud(now: number) {
     const p = this.player.physics;
     const spec = this.player.spec;
-    const near = this.world.network.nearest(p.x, p.z, 30);
+    const fo = this.focus;
+    const near = this.world.network.nearest(fo.x, fo.z, 30);
     const road = near ? this.world.network.roads[near.road] : null;
-    const roadName = road?.n || (road ? 'Unnamed road' : 'Off-road');
-    const area = this.world.nearestPlaceName(p.x, p.z);
-    const fuel = this.nearbyFuel();
+    const roadName = road?.n || (road ? 'Unnamed road' : this.walking ? '' : 'Off-road');
+    const area = this.world.nearestPlaceName(fo.x, fo.z);
+    const fuel = this.walking ? undefined : this.nearbyFuel();
     const prompts: Prompt[] = [];
-    if (fuel && p.speed < 1) {
+    if (this.walking) {
+      if (this.nearCar()) prompts.push({ id: 'enter', key: this.keyFor('interact'), text: `Get in · ${spec.name}` });
+    } else if (fuel && p.speed < 1) {
       const need = spec.tank - p.fuel;
       const parts: string[] = [];
       if (need >= 0.5) parts.push(`Refuel ${need.toFixed(0)} L · Rs ${Math.round(need * FUEL_PRICE).toLocaleString()}`);
       if (p.health < 99) parts.push(`repair · Rs ${Math.round((100 - p.health) * REPAIR_PRICE_PER_HP).toLocaleString()}`);
       if (parts.length) prompts.push({ id: 'fuel', key: this.keyFor('interact'), text: `${parts.join(' & ')} — ${fuel.name}` });
     } else if (fuel && p.speed < 12) prompts.push({ id: 'fuel-stop', text: `${fuel.name} — stop to refuel` });
-    const failure = this.computeFailure();
-    if (!failure && p.speed < 0.5 && Math.abs(p.roll ?? 0) > 1.2) prompts.push({ id: 'flip', key: this.keyFor('reset'), text: 'Recover vehicle', tone: 'warn' });
+    const failure = this.walking ? null : this.computeFailure();
+    if (!failure && !this.walking && p.speed < 0.5 && Math.abs(p.roll ?? 0) > 1.2) prompts.push({ id: 'flip', key: this.keyFor('reset'), text: 'Recover vehicle', tone: 'warn' });
     this.updateLocation(now, area, roadName);
     this.updateHelp(now);
     this.tickNotes(now);
@@ -967,7 +1079,7 @@ export class Game {
       cameraMode: this.rig.mode,
       nav: this.nav.info(),
       mission: this.missions.hud(),
-      signal: this.traffic.signalAhead(p.x, p.z, p.heading),
+      signal: this.walking ? null : this.traffic.signalAhead(p.x, p.z, p.heading),
       indicator: this.player.indicator,
       blink: this.player.blinkOn,
       headlights: this.player.headlightsOn,
@@ -975,7 +1087,8 @@ export class Game {
       prompts: sameIds(prompts, this.store.get().prompts) ? this.store.get().prompts : prompts,
       failure: sameFailure(failure, this.store.get().failure) ? this.store.get().failure : failure,
       inWater: this.player.inWater,
-      speedLimit: road ? road.s || limits[road.t] : 0,
+      speedLimit: road && !this.walking ? road.s || limits[road.t] : 0,
+      onFoot: this.walking,
     });
   }
 
@@ -994,6 +1107,7 @@ export class Game {
     this.resizeObs.disconnect();
     this.input.dispose();
     this.rig?.dispose();
+    this.foot?.dispose();
     this.traffic?.dispose();
     this.nav?.dispose();
     this.env?.dispose();

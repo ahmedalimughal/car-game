@@ -24,14 +24,23 @@ The compiled map for the playable region is already in `public/map/`, so you don
 
 ### Rebuilding the map from OpenStreetMap
 
+The game plays `karachi`, one seamless map made of districts. The quickest and most reliable way to rebuild it is from a downloaded OSM extract (~160 MB, one file):
+
 ```bash
-npm run map:fetch -- dha-clifton     # download raw OSM data via the public Overpass API → data/raw/
-npm run map:build -- dha-clifton     # compile into streamed chunks → public/map/dha-clifton/
+curl -L -o data/osm/pakistan-latest.osm.pbf https://download.geofabrik.de/asia/pakistan/pakistan-latest.osm.pbf
+npm run map:extract -- data/osm/pakistan-latest.osm.pbf karachi   # cut out every district → data/raw/karachi/<district>/ (~10 s)
+npm run map:build -- karachi                                      # compile into streamed chunks → public/map/karachi/ (~10 s)
 ```
 
-- **How the fetch works:** buildings are downloaded in 6×6 tiles. Each query is retried with backoff across two Overpass mirrors. If a tile still fails, it is listed at the end and the run continues. Running the fetch again only downloads what is missing.
-- **Partial data:** you can run `map:build` with a partial download. Areas whose building tiles are missing just show no buildings until you re-fetch them.
-- **Regions:** they are defined in `scripts/regions.mjs`. They all share one projection origin (24.81 N, 67.05 E), so new districts line up with the existing ones.
+Or download district by district from the public Overpass API (slow, and the servers are often overloaded):
+
+```bash
+npm run map:fetch -- karachi [district] [--build]   # --build rebuilds the map after each finished district
+```
+
+- **How the fetch works:** every layer is downloaded in small tiles, each query retried across four Overpass mirrors (starting with the one that answered last). A district is marked finished (`done.json`) only when all its queries succeeded; running the fetch again only downloads what is missing.
+- **Building:** `map:build -- karachi` uses every finished district (DHA · Clifton must be one of them). Districts still to come are simply not in the map yet and are listed as "not in this build" in the location menu.
+- **Regions and districts:** defined in `scripts/regions.mjs`. They all share one projection origin (24.81 N, 67.05 E), so districts line up. The older single-slice region `dha-clifton` still builds the same way; the game falls back to it when `public/map/karachi` is missing.
 
 ### Real 3D car models
 
@@ -92,17 +101,31 @@ This turns a pack of static T-pose characters (no skeleton needed) into `public/
 
 Credit, licence and source are read from Sketchfab files and shown in Credits. The current pack is "20 NPC Characters Pack - Lowpoly" (CC-BY-4.0). If `people.glb` is missing, pedestrians fall back to simple built-in figures.
 
-## Playable region (vertical slice)
+### Player character animations
 
-**DHA Phases 1–8, Clifton, Sea View and Do Darya.** This is real OSM geometry for about 9 × 8 km of the city:
+```bash
+npm run people:rig -- "C:/Downloads/characters.glb" "C:/Downloads/Universal Animation Library[Standard]/Unreal-Godot/UAL1_Standard.glb" [--tris=7000] [--tex=1024]
+```
+
+This gives the player's on-foot character a real skeleton and motion-captured clips (idle, walk, jog, jump) from Quaternius' [Universal Animation Library](https://quaternius.com/packs/universalanimationlibrary.html) (CC0). Use the same character pack as `people:add` and the library file *without* root motion; the `_RM` file next to it is read to measure clip speeds. The script:
+- fits the library's skeleton to every character (height, arm line, leg spacing),
+- works out skin weights from the body regions,
+- writes `public/models/people/rig/` (`anims.glb`, one `npcNN.glb` per character with its own texture, `rig.json`).
+
+If `rig/` is missing, the player uses the street crowd's shader walk instead.
+
+## Playable region
+
+**Central and south Karachi, one seamless map (about 22 × 20 km):** DHA and Clifton, Sea View and Do Darya, Keamari and the port, Saddar and I.I. Chundrigar Road, Mazar-e-Quaid, PECHS, Tariq Road and Bahadurabad, Shahrah-e-Faisal and Karsaz, Korangi Road, Gulshan-e-Iqbal and University Road, North Nazimabad, and Jinnah International Airport. This is real OSM geometry:
 
 | Data | Amount |
 |---|---|
-| Road segments | ~5,600 |
-| Graph nodes | ~20,000 |
-| Signalised junctions | 101 |
-| Points of interest | 1,745 |
-| Built chunks | 464 |
+| Road ways | ~45,500 |
+| Graph nodes | ~168,000 |
+| Buildings | ~106,000 |
+| Signalised junctions | 199 |
+| Points of interest | ~11,500 |
+| Built chunks | 2,870 (21 MB, streamed) |
 
 The Arabian Sea coastline is real. Terrain is generated from a signed-distance field of the OSM coastline, giving beach sand, a wet-sand band and shallows.
 
@@ -112,7 +135,9 @@ Landmarks are matched to OSM features by name. When there is no match, the game 
 
 At the moment, **Do Darya** is approximate (snapped to the real shoreline) and **Sea View** matches OSM "Clifton Beach".
 
-The location menu lists other districts (Saddar, Shahrah-e-Faisal, Gulshan and others) as **"Not built yet"**. No placeholder road map is presented as Karachi.
+Landmarks include Mazar-e-Quaid, Empress Market, Frere Hall, Merewether Tower, Port Grand, Karsaz, Millennium Mall, Lucky One Mall and others. Some (Tariq Road, Hill Park, National Stadium, the airport and others) are **approximate** for now.
+
+The location menu lists districts outside the map (Malir and Landhi, Korangi Industrial Area, Orangi and Baldia, Gulistan-e-Jauhar) as **"Not in this build"**. No placeholder road map is presented as Karachi.
 
 ## Controls
 

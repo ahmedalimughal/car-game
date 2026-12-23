@@ -147,6 +147,49 @@ export class Environment {
       scene.add(l);
       this.poolLights.push(l);
     }
+
+    // Every other streetlamp throws a painted pool of sodium light on the ground (one instanced draw call,
+    // no per-pixel lights): this is what lights the roads at night on Low and beyond the real lights' reach.
+    this.lampPools = new THREE.InstancedMesh(
+      new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({
+        map: glowTexture(), color: '#ffc27a', transparent: true, opacity: 0, blending: THREE.AdditiveBlending,
+        depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
+      }),
+      LAMP_POOLS,
+    );
+    this.lampPools.frustumCulled = false;
+    this.lampPools.count = 0;
+    this.lampPools.renderOrder = 1;
+    scene.add(this.lampPools);
+  }
+
+  private lampPools: THREE.InstancedMesh;
+  private poolsAt = new THREE.Vector3(1e9, 0, 0);
+
+  private updateLampPools(world: World, focus: THREE.Vector3, night: number) {
+    const mesh = this.lampPools;
+    (mesh.material as THREE.MeshBasicMaterial).opacity = night * 0.85;
+    mesh.visible = this.lampsOn;
+    if (!this.lampsOn) {
+      this.poolsAt.set(1e9, 0, 0);
+      return;
+    }
+    if (this.poolsAt.distanceToSquared(focus) < 12 * 12) return;
+    this.poolsAt.copy(focus);
+    // the nearest lamps already have real point lights: paint pools under the rest
+    const skip = this.poolLights.length;
+    const lamps = world.nearbyLamps(focus.x, focus.z, LAMP_POOLS + skip);
+    const m = new THREE.Matrix4();
+    let n = 0;
+    for (let i = skip; i < lamps.length; i++) {
+      const v = lamps[i];
+      const y = world.groundHeight(v.x, v.z, v.y - 1) + 0.24;
+      m.makeScale(32, 1, 32).setPosition(v.x, y, v.z);
+      mesh.setMatrixAt(n++, m);
+    }
+    mesh.count = n;
+    mesh.instanceMatrix.needsUpdate = true;
   }
 
   /** Live graphics changes from Settings. Returns true if the shadow map was switched on/off (materials need a recompile). */
@@ -239,9 +282,10 @@ export class Environment {
     const night = this.nightFactor;
     // modest sky fill by day keeps sun/shadow contrast high; overcast days lean on fill light instead
     // night: the city's own glow (street lights, signs, sky glow) keeps roads and buildings readable
-    this.hemi.intensity = 0.2 + day * (0.22 + this.cur.clouds * 0.35) + night * 1.35;
-    this.hemi.color.setRGB(0.55 + day * 0.25, 0.62 + day * 0.25, 0.85 + day * 0.1).lerp(new THREE.Color('#6676a6'), night * 0.6);
-    this.hemi.groundColor.setRGB(0.45 * day + 0.08 + night * 0.14, 0.4 * day + 0.07 + night * 0.11, 0.3 * day + 0.08 + night * 0.08);
+    this.hemi.intensity = 0.2 + day * (0.22 + this.cur.clouds * 0.35) + night * 2.1;
+    // a less blue night: dark asphalt barely reflects blue, so a cold fill left the roads black
+    this.hemi.color.setRGB(0.55 + day * 0.25, 0.62 + day * 0.25, 0.85 + day * 0.1).lerp(new THREE.Color('#7f88a6'), night * 0.7);
+    this.hemi.groundColor.setRGB(0.45 * day + 0.08 + night * 0.2, 0.4 * day + 0.07 + night * 0.16, 0.3 * day + 0.08 + night * 0.11);
 
     // fog colour follows sky brightness
     const nightFog = new THREE.Color('#161e2b');
@@ -313,7 +357,8 @@ export class Environment {
           l.intensity = night * 70;
         } else l.intensity = 0;
       });
-    }
+    } else this.lampsOn = night > 0.05;
+    this.updateLampPools(world, focus, night);
 
     // refresh the environment map when the sun or weather moved noticeably
     if (this.sunDir.distanceTo(this.lastEnvSun) > 0.06 || this.lastEnvWeather !== this.weather) {
@@ -342,7 +387,10 @@ export class Environment {
     this.envRT?.dispose();
     this.pmrem.dispose();
     for (const l of this.poolLights) this.scene.remove(l);
-    this.scene.remove(this.sky, this.sun, this.hemi, this.rain, this.clouds, this.stars);
+    this.lampPools.geometry.dispose();
+    (this.lampPools.material as THREE.MeshBasicMaterial).map?.dispose();
+    (this.lampPools.material as THREE.MeshBasicMaterial).dispose();
+    this.scene.remove(this.lampPools, this.sky, this.sun, this.hemi, this.rain, this.clouds, this.stars);
   }
 }
 
@@ -357,6 +405,27 @@ function tameSky(sky: Sky) {
   m.fragmentShader = before.replace('gl_FragColor = vec4( texColor, 1.0 );', 'gl_FragColor = vec4( min( texColor, vec3( 2.5 ) ), 1.0 );');
   if (m.fragmentShader === before) console.warn('[sky] could not cap the sun brightness (three.js Sky shader changed)');
   m.needsUpdate = true;
+}
+
+const LAMP_POOLS = 200;
+
+/** Soft round light pool: bright core, long smooth falloff (inverse-square-ish), transparent edge. */
+function glowTexture() {
+  const s = 128;
+  const c = document.createElement('canvas');
+  c.width = c.height = s;
+  const g = c.getContext('2d')!;
+  const grad = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
+  for (let i = 0; i <= 10; i++) {
+    const r = i / 10;
+    const a = Math.pow(1 - r, 2.2) * (1 / (1 + r * r * 6));
+    grad.addColorStop(r, `rgba(255,255,255,${a.toFixed(3)})`);
+  }
+  g.fillStyle = grad;
+  g.fillRect(0, 0, s, s);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
 }
 
 function cloudTexture() {

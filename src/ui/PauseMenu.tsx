@@ -8,7 +8,7 @@ import { bindingsOf, keyLabel, type Settings } from '../game/state/save';
 import { VEHICLES } from '../game/vehicle/catalog';
 import { SettingsPanel, Bindings, GAMEPAD_HELP } from './Settings';
 import { MapView } from './MapView';
-import { Btn, Confirm, Keycap, Legend, MenuList, Row, Segmented, Tabs, useLayer } from './kit';
+import { Btn, Confirm, Keycap, Legend, MenuList, Row, Segmented, Slider, Tabs, useLayer } from './kit';
 import { Icon, missionIconName } from './icons';
 import { applyDisplay } from './display';
 import { uiSound } from './uiSound';
@@ -41,9 +41,13 @@ export function PauseMenu({ game, s, onExit }: { game: Game; s: HudState; onExit
   const idx = TABS.findIndex((t) => t.id === tab);
   const mapKey = bindingsOf(game.save.settings).map;
 
+  // the Esc that released the mouse lock (and opened this menu) must not also close it again
+  const [openedAt] = useState(() => performance.now());
   useLayer({
     capture: true,
-    onEsc: resume,
+    onEsc: () => {
+      if (performance.now() - openedAt > 400) resume();
+    },
     onKey: (e) => {
       if (e.target instanceof HTMLInputElement) return;
       if (e.code === 'KeyQ' || e.code === 'KeyE') {
@@ -192,6 +196,23 @@ function GameTab({ game, s, setPending, onExit, resume, active, refresh }: { gam
             <Segmented<CameraMode> value={game.rig.mode} options={CAMERA_MODES.map((c) => ({ v: c, label: CAMERA_LABEL[c].replace(' (RHD)', '') }))} onChange={(c) => { game.rig.setMode(c); refresh(); }} />
           </Row>
         </div>
+        <div className="section-title">Character</div>
+        <div className="rows">
+          <Row label="Walk as" note={`${game.keyFor('interact')} gets you out of the car (when stopped) and back in`}>
+            <Slider
+              value={(game.save.character ?? 0) + 1}
+              min={1}
+              max={game.foot?.characterCount ?? 1}
+              step={1}
+              format={(v) => `Character ${v}`}
+              onChange={(v) => {
+                game.setCharacter(v - 1);
+                game.persist();
+                refresh();
+              }}
+            />
+          </Row>
+        </div>
         <div className="section-title">Vehicle</div>
         <div className="kv">
           <div><span>{game.player.spec.name}</span><span>{game.player.spec.blurb}</span></div>
@@ -313,7 +334,16 @@ function ControlsTab({ game, refresh }: { game: Game; refresh(): void }) {
       <div className="detail">
         <div className="section-title">Mouse</div>
         <div className="kv">
-          <div><span>Drag</span><span>Look around / orbit camera</span></div>
+          <div><span>Click</span><span>Lock the mouse to the game (cursor hidden while driving)</span></div>
+          <div><span>Move</span><span>Look around / orbit camera (drag when not locked)</span></div>
+          <div><span>Esc</span><span>Free the mouse and open this menu</span></div>
+        </div>
+        <div className="section-title">On foot</div>
+        <div className="kv">
+          <div><span>{game.keyFor('interact')}</span><span>Get out of the car (stopped) · get back in (next to it)</span></div>
+          <div><span>{game.keyFor('accelerate')} {game.keyFor('steerLeft')} {game.keyFor('brake')} {game.keyFor('steerRight')}</span><span>Walk (relative to the camera)</span></div>
+          <div><span>Shift</span><span>Run</span></div>
+          <div><span>{game.keyFor('handbrake')}</span><span>Jump</span></div>
           <div><span>Wheel</span><span>Camera distance (chase, orbit)</span></div>
         </div>
         <div className="section-title">Gamepad</div>

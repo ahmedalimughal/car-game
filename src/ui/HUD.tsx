@@ -91,7 +91,7 @@ export function HUD({ game, s }: { game: Game; s: HudState }) {
               <i /> Saving
             </div>
           )}
-          <div className={`speedo ${cockpit ? 'off' : ''}`} aria-hidden={cockpit}>
+          <div className={`speedo ${cockpit || s.onFoot ? 'off' : ''}`} aria-hidden={cockpit || s.onFoot}>
             <div className="side">
               {s.signal && s.signal.dist < 140 && (
                 <div className={`signal hud-chip ${s.signal.state}`}>
